@@ -3,8 +3,8 @@
   "name": "weather",
   "displayName": "Weather",
   "displayNameHe": "מזג אוויר",
-  "version": "2.0.0",
-  "release": 13,
+  "version": "2.0.2",
+  "release": 15,
   "minKav": 48,
   "api": 5,
   "description": "The IMS forecast where you'll be outside on your trip: under each search result, on the trip's page and map, and on stop pages, with IMS warnings.",
@@ -45,6 +45,10 @@
     {
       "key": "map", "type": "toggle", "default": true,
       "label": { "en": "Weather on trip maps", "he": "מזג אוויר במפות הנסיעה" }
+    },
+    {
+      "key": "temps", "type": "toggle", "default": true,
+      "label": { "en": "Temperature in search results", "he": "טמפרטורה בתוצאות החיפוש" }
     }
   ],
   "reasons": {

@@ -96,10 +96,6 @@ object IMS {
         else -> 2
     }
 
-    /** "Possible rain": a rain code that only says rain may come. Below the rider's threshold it doesn't count as rain. */
-    fun isPossibleRain(code: Int, descEn: String): Boolean =
-        code == 1530 || code == 1540 || "possib" in descEn.lowercase(Locale.US)
-
     // ---------------- Forecast ----------------
 
     /** One location's forecast: day key (yyyy-MM-dd, Israel time) -> {daily, hourly}. */
@@ -261,18 +257,20 @@ object IMS {
     enum class Level { RED, ORANGE, YELLOW }
 
     /**
-     * Warning types never shown: aviation (2), sea swimming (3), fire danger (16, wildfire risk in open country) and
-     * mountain obscuration (42). They're not about the weather a rider meets at a stop.
+     * Public warning types still never shown: aviation (2), sea swimming (3), fire danger (16, wildfire risk in open
+     * country) and mountain obscuration (42). They're not about the weather a rider meets at a stop.
      */
     val HIDDEN_TYPES = setOf(2, 3, 16, 42)
 
-    private val FOR_PILOTS = Regex("\\b(aircraft|aviation)\\b", RegexOption.IGNORE_CASE)
+    /** IMS's "General Public Warnings" group. Its other groups: 17 aviation, 36 seamanship, 50 agriculture. */
+    const val PUBLIC_GROUP = 18
 
     /**
-     * Whether riders never see a warning: a hidden type, or one for pilots, by its English words ("AIRCRAFT ICING",
-     * "STRONG WINDS FOR AVIATION"), so a pilots' type IMS adds later is hidden too.
+     * Whether riders never see a warning: one IMS doesn't put in its General Public group (pilots' warnings like
+     * turbulence, aircraft icing and low base cloud are only in aviation's), or a hidden type. A warning that lists no
+     * groups at all is shown, so a change in IMS's feed can never hide every warning.
      */
-    fun hidden(w: Warning): Boolean = w.type in HIDDEN_TYPES || FOR_PILOTS.containsMatchIn(w.textEn)
+    fun hidden(w: Warning): Boolean = (w.groups.isNotEmpty() && PUBLIC_GROUP !in w.groups) || w.type in HIDDEN_TYPES
 
     /**
      * One IMS warning: its land regions, when it holds (seconds), its level and its words in both languages. textEn and
@@ -280,7 +278,7 @@ object IMS {
      * ("strong winds", "אינדקס שריפות גבוה"), or null when the text doesn't say it in the usual way.
      */
     class Warning(val key: String, val level: Level, val levelFromText: Level?, val severityId: Int, val type: Int,
-                  val fromSec: Long?, val toSec: Long?, val regions: MutableSet<Int>,
+                  val fromSec: Long?, val toSec: Long?, val regions: MutableSet<Int>, val groups: MutableSet<Int>,
                   val textEn: String, val textHe: String, val whatEn: String?, val whatHe: String?) {
         /** Whether it holds at a time. With no end, it holds until the end of its first day (Israel time). */
         fun holdsAt(atSec: Long): Boolean {
@@ -366,7 +364,7 @@ object IMS {
                 if (node.has("severity_id") || node.has("warning_type_id") || (node.has("valid_from") && node.has("valid_to"))) {
                     val w = toWarning(node, regions) ?: return
                     val had = out[w.key]
-                    if (had == null) out[w.key] = w else had.regions.addAll(w.regions)
+                    if (had == null) out[w.key] = w else { had.regions.addAll(w.regions); had.groups.addAll(w.groups) }
                     return
                 }
                 val it = node.keys()
@@ -406,7 +404,9 @@ object IMS {
         val level = fromText ?: levelOf(severityId) ?: Level.YELLOW
         val key = listOf("wid", "id", "warning_id", "nid").firstNotNullOfOrNull { o.optString(it).takeIf { s -> s.isNotEmpty() && s != "null" } }
             ?: "$type|$from|$to|${textEn.hashCode()}"
-        return Warning(key, level, fromText, severityId, type, from, to, regions, textEn, textHe, whatOf(textEn), whatOfHe(textHe))
+        val groups = HashSet<Int>()
+        collectInts(o.opt("groups"), groups)
+        return Warning(key, level, fromText, severityId, type, from, to, regions, groups, textEn, textHe, whatOf(textEn), whatOfHe(textHe))
     }
 
     private fun collectInts(v: Any?, into: MutableSet<Int>) {

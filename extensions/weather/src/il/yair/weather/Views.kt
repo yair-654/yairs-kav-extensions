@@ -260,7 +260,7 @@ class ResultsLine(private val ext: WeatherExtension, private val c: Context, pri
                     val why = when {
                         items.isEmpty() -> "no places with coordinates on this route"
                         items.none { it.status == Weather.Status.OK } -> "no forecast: " + items.joinToString { it.status.name }
-                        else -> "every condition on this trip is switched off"
+                        else -> "every condition on this trip is switched off, and so are its temperatures"
                     }
                     ext.kav.log("results line empty: $why")
                 }

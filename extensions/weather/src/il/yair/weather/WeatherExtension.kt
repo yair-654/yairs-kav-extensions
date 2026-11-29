@@ -50,7 +50,7 @@ class WeatherExtension : KavExtension {
     fun t(en: String, he: String): String = if (hebrew) he else en
 
     companion object {
-        private const val VERSION = "2.0.0"
+        private const val VERSION = "2.0.2"
         private const val FORECAST_URL = "https://ims.gov.il/en/full_forecast_data/%d"
         private const val WARNINGS_URL = "https://ims.gov.il/en/warnings"          // carries both languages
         private const val CODES_URL = "https://ims.gov.il/he/weather_codes"        // desc in Hebrew, desc_en in English
@@ -69,10 +69,13 @@ class WeatherExtension : KavExtension {
 
     // ---------------- Settings ----------------
 
-    /** The rider's declared settings: units, the rain threshold and the map icons switch. Replaced wholesale. */
-    class Units(val celsius: Boolean, val kmh: Boolean, val rainMin: Int, val mapIcons: Boolean)
+    /**
+     * The rider's declared settings: units, the rain threshold, the map icons switch and the temperatures in search
+     * results. Replaced wholesale.
+     */
+    class Units(val celsius: Boolean, val kmh: Boolean, val rainMin: Int, val mapIcons: Boolean, val resultTemps: Boolean)
 
-    @Volatile var units = Units(true, true, 20, true)
+    @Volatile var units = Units(true, true, 20, true, true)
 
     /** The kinds' order and on/off set, replaced wholesale, never edited in place. */
     class KindConfig(val order: List<String>, val enabled: Set<String>) {
@@ -106,9 +109,9 @@ class WeatherExtension : KavExtension {
     private fun readUnits(json: String?): Units = try {
         val o = JSONObject(json ?: "{}")
         Units(o.optString("temp", "c") != "f", o.optString("wind", "kmh") != "mph",
-            o.optInt("rain", 20).coerceIn(0, 100), o.optBoolean("map", true))
+            o.optInt("rain", 20).coerceIn(0, 100), o.optBoolean("map", true), o.optBoolean("temps", true))
     } catch (e: Exception) {
-        Units(true, true, 20, true)
+        Units(true, true, 20, true, true)
     }
 
     private fun settingsChanged(all: String?) {
@@ -332,6 +335,7 @@ class WeatherExtension : KavExtension {
     private var warningsTriedAt = 0L
     private val loggedWarnings = HashSet<String>()
     private val loggedTypes = HashSet<Int>()
+    private val loggedHidden = HashSet<Int>()
 
     /**
      * IMS's warnings, refreshed every 10 minutes; a failed fetch waits 2 minutes, instead of being retried on every stop.
@@ -358,17 +362,22 @@ class WeatherExtension : KavExtension {
     }
 
     /**
-     * One log line per warning, the first time it's seen: hidden ones (and why), a type not seen before (with its words
-     * in both languages, to learn IMS's wording from), and a color word that disagrees with IMS's number. Under warnLock.
+     * Log lines about warnings, each said once per Kav start: a hidden type (once per type, as IMS reissues the same
+     * warning under new numbers), a type not seen before (with its groups and its words in both languages, to learn
+     * IMS's wording from), and a color word that disagrees with IMS's number. Under warnLock.
      */
     private fun logOnce(w: IMS.Warning) {
         if (loggedWarnings.size > 500) loggedWarnings.clear()
         if (!loggedWarnings.add(w.key)) return
         val first = w.textEn.substringBefore(". ").take(100)
-        if (IMS.hidden(w)) { kav.log("IMS warning hidden (type ${w.type}): $first"); return }
+        if (IMS.hidden(w)) {
+            if (loggedHidden.add(w.type)) kav.log("IMS warning type ${w.type} hidden (groups ${w.groups.sorted().joinToString(",")}): $first")
+            return
+        }
         if (w.regions.isEmpty()) kav.log("IMS warning with no region, not shown: $first")
         if (loggedTypes.add(w.type)) {
-            kav.log("IMS warning type ${w.type}, severity ${w.severityId}, regions ${w.regions.sorted().joinToString(",")}: " +
+            kav.log("IMS warning type ${w.type}, severity ${w.severityId}, groups ${w.groups.sorted().joinToString(",")}, " +
+                "regions ${w.regions.sorted().joinToString(",")}: " +
                 "$first | ${w.textHe.substringBefore(". ").take(100)}")
         }
         val byText = w.levelFromText
@@ -549,14 +558,16 @@ class WeatherExtension : KavExtension {
 
     // ---------------- Kinds and wording ----------------
 
-    /** A place's kind for the verdict: "possible rain" under the rider's rain threshold isn't rain. */
+    /**
+     * A place's kind. Rain with a rain chance under the rider's threshold isn't rain: it's partly cloudy for IMS's
+     * "Partly cloudy, possible rain" and cloudy for the other rain codes. Rain with no chance from IMS stays rain.
+     */
     fun kindOf(w: Weather): Kind {
         val k = IMS.kindOf(w.code, w.descEn)
-        val chance = w.rainChance
-        if (k == Kind.RAIN && chance != null && chance < units.rainMin && IMS.isPossibleRain(w.code, w.descEn))
-            return if (w.code == 1530) Kind.PARTLY else Kind.CLOUDY
-        return k
+        return if (k == Kind.RAIN && underThreshold(w)) (if (w.code == 1530) Kind.PARTLY else Kind.CLOUDY) else k
     }
+
+    private fun underThreshold(w: Weather): Boolean = w.rainChance?.let { it < units.rainMin } ?: false
 
     fun kindLabel(k: Kind): String = when (k) {
         Kind.THUNDERSTORM -> t("Thunderstorm", "סופת רעמים")
@@ -574,7 +585,14 @@ class WeatherExtension : KavExtension {
     }
 
     /** IMS's own words for the weather, or the kind's name when IMS gave none. */
-    fun desc(w: Weather): String = (if (hebrew) w.descHe else w.descEn).ifEmpty { if (hebrew) w.descEn else w.descHe }.ifEmpty { kindLabel(kindOf(w)) }
+    fun desc(w: Weather): String {
+        // Rain shown as cloud (under the rider's threshold) takes IMS's own words for that cloud.
+        if (IMS.kindOf(w.code, w.descEn) == Kind.RAIN && underThreshold(w)) {
+            val d = codeDesc(if (w.code == 1530) 1220 else 1230)
+            return (if (hebrew) d.first else d.second).ifEmpty { kindLabel(kindOf(w)) }
+        }
+        return (if (hebrew) w.descHe else w.descEn).ifEmpty { if (hebrew) w.descEn else w.descHe }.ifEmpty { kindLabel(kindOf(w)) }
+    }
 
     /** The results line's sentence for a place's kind; Cold says which cold IMS forecasts. */
     private fun verdictSentence(k: Kind, w: Weather): String = when (k) {
@@ -600,10 +618,16 @@ class WeatherExtension : KavExtension {
     fun rainText(chance: Int): String = t("$chance% chance of rain", "$chance% סיכוי לגשם")
 
     /**
-     * The results line: the worst switched-on kind at the places the rider is outside, by the rider's own order (and
-     * within Cold, extremely cold before frost before cold), then the trip's temperature range, then the highest rain
-     * chance when it's at or above the rider's threshold: "Rain expected on this trip · 14–18°, 40% chance of rain".
-     * "" when there's nothing to say.
+     * The results line, from three parts, each only when it has something to say:
+     *  - the worst switched-on condition at the places the rider is outside, by the rider's own order (within Cold,
+     *    extremely cold before frost before cold): "Rain expected on this trip"; rain at a place the rider is at within
+     *    the next hour is "Rain expected now";
+     *  - the highest rain chance at or above the rider's threshold, only while Rain is switched on: ", 40% chance" after
+     *    a rain sentence, ", 45% chance of rain" after any other;
+     *  - the trip's temperature range, unless the rider turned it off: " · 14–18°".
+     * With no switched-on condition, the other two still show, after "On this trip:": a switched-off condition only
+     * means it isn't named. Rain counts as rain only at or above the threshold, or when IMS gives it no chance (kindOf).
+     * "" when there's nothing at all to say.
      */
     fun verdict(items: List<Weather>): String {
         val oks = items.filter { it.status == Weather.Status.OK }
@@ -611,13 +635,23 @@ class WeatherExtension : KavExtension {
         val cfg = kinds
         val worst = oks.mapNotNull { w -> kindOf(w).takeIf { cfg.isEnabled(it.id) }?.let { Pair(w, it) } }
             .minWithOrNull(compareBy<Pair<Weather, Kind>>({ cfg.rank(it.second.id) }, { if (it.second == Kind.COLD) IMS.coldRank(it.first.code) else 0 }))
-            ?: return ""
-        val sb = StringBuilder(verdictSentence(worst.second, worst.first))
-        val temps = tempRange(oks)
+        val rain = if (cfg.isEnabled(Kind.RAIN.id)) oks.mapNotNull { it.rainChance }.filter { it >= units.rainMin }.maxOrNull() else null
+        val temps = if (units.resultTemps) tempRange(oks) else null
+        if (worst == null) {
+            val parts = listOfNotNull(rain?.let { rainText(it) }, temps)
+            return if (parts.isEmpty()) "" else t("On this trip: ", "בנסיעה: ") + parts.joinToString(" · ")
+        }
+        val isRain = worst.second == Kind.RAIN
+        val sb = StringBuilder(if (isRain && rainNow(oks)) t("Rain expected now", "צפוי גשם עכשיו") else verdictSentence(worst.second, worst.first))
+        if (rain != null) sb.append(", ").append(if (isRain) t("$rain% chance", "סיכוי של $rain%") else rainText(rain))
         if (temps != null) sb.append(" · ").append(temps)
-        val rain = oks.mapNotNull { it.rainChance }.maxOrNull()
-        if (rain != null && rain >= units.rainMin) sb.append(if (temps != null) ", " else " · ").append(rainText(rain))
         return sb.toString()
+    }
+
+    /** Whether it rains (as kindOf counts it) at a place the rider is at from half an hour ago to an hour from now. */
+    private fun rainNow(oks: List<Weather>): Boolean {
+        val now = System.currentTimeMillis() / 1000
+        return oks.any { it.point.time in (now - 1800)..(now + 3600) && kindOf(it) == Kind.RAIN }
     }
 
     private fun tempRange(oks: List<Weather>): String? {

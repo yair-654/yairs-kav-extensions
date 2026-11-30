@@ -1,0 +1,173 @@
+{
+  "format": 1,
+  "name": "wake-me-up",
+  "displayName": "Wake Me Up",
+  "displayNameHe": "תעיר אותי",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "A loud alarm right when you have to get off. On every ride of a trip you start in Kav, it rings as you reach your stop, and you choose how: sound, nonstop vibration, filling the screen, opening over other apps. To start, turn on “Follow your trips” on its page.",
+  "descriptionHe": "התראה חזקה בדיוק כשצריך לרדת. בכל נסיעה במסלול שהתחלתם ב-Kav, היא מצלצלת כשמגיעים לתחנה, ואתם בוחרים איך: צלצול, רטט בלי הפסקה, מילוי כל המסך, פתיחה מעל אפליקציות אחרות. כדי להתחיל, הפעילו את „מעקב אחרי הנסיעות שלכם” בעמוד שלו.",
+  "icon": "icon.png",
+  "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "yair.wakemeup.WakeMeUp"
+  },
+  "adds": [
+    "location",
+    "notifications",
+    "settings"
+  ],
+  "contributions": [
+    {
+      "id": "rides",
+      "capability": "trips.follow"
+    },
+    {
+      "id": "alarm",
+      "capability": "part.screen.overlay"
+    }
+  ],
+  "settings": [
+    {
+      "key": "sound",
+      "type": "toggle",
+      "label": {
+        "en": "Alarm sound (follows your alarm volume)",
+        "he": "צלצול (לפי עוצמת השעון המעורר)"
+      },
+      "default": false
+    },
+    {
+      "key": "vibrate",
+      "type": "toggle",
+      "label": {
+        "en": "Nonstop vibration",
+        "he": "רטט בלי הפסקה"
+      },
+      "default": true
+    },
+    {
+      "key": "takeover",
+      "type": "toggle",
+      "label": {
+        "en": "Fill the whole screen",
+        "he": "מילוי כל המסך"
+      },
+      "default": false
+    },
+    {
+      "key": "fullscreen",
+      "type": "toggle",
+      "label": {
+        "en": "Open over other apps",
+        "he": "פתיחה מעל אפליקציות אחרות"
+      },
+      "default": false
+    },
+    {
+      "key": "stop_with",
+      "type": "choice",
+      "label": {
+        "en": "How to stop it",
+        "he": "איך עוצרים אותו"
+      },
+      "default": "tap",
+      "options": [
+        {
+          "value": "tap",
+          "label": {
+            "en": "Tap a button",
+            "he": "לחיצה על כפתור"
+          }
+        },
+        {
+          "value": "hold",
+          "label": {
+            "en": "Hold a button for 2 seconds",
+            "he": "החזקת כפתור 2 שניות"
+          }
+        },
+        {
+          "value": "number",
+          "label": {
+            "en": "Type a number",
+            "he": "הקלדת מספר"
+          }
+        }
+      ]
+    },
+    {
+      "key": "distance",
+      "type": "number",
+      "label": {
+        "en": "Ring this close to the stop",
+        "he": "לצלצל במרחק הזה מהתחנה"
+      },
+      "min": 50,
+      "max": 1000,
+      "step": 50,
+      "default": 200,
+      "unit": {
+        "en": "m",
+        "he": "מ׳"
+      }
+    },
+    {
+      "key": "give_up",
+      "type": "number",
+      "label": {
+        "en": "Stop by itself after",
+        "he": "עצירה מעצמו אחרי"
+      },
+      "min": 1,
+      "max": 30,
+      "step": 1,
+      "default": 10,
+      "unit": {
+        "en": "min",
+        "he": "דק׳"
+      }
+    },
+    {
+      "key": "min_minutes",
+      "type": "number",
+      "label": {
+        "en": "Only rides of at least",
+        "he": "רק בנסיעות של לפחות"
+      },
+      "min": 0,
+      "max": 60,
+      "step": 1,
+      "default": 0,
+      "unit": {
+        "en": "min",
+        "he": "דק׳"
+      }
+    }
+  ],
+  "reasons": {
+    "location": {
+      "en": "Checks how close you are to your stop, only during a ride",
+      "he": "בודק כמה אתם קרובים לתחנה, רק בזמן נסיעה"
+    },
+    "notifications": {
+      "en": "The alarm itself",
+      "he": "ההתראה עצמה"
+    },
+    "parts": {
+      "en": "Shows the alarm over Kav, only while it rings",
+      "he": "מציג את ההתראה מעל Kav, רק בזמן שהיא מצלצלת"
+    },
+    "settings": {
+      "en": "What to allow on your phone, and a test button",
+      "he": "מה לאפשר בטלפון, וכפתור ניסיון"
+    },
+    "data": {
+      "en": "Only your settings, and which rides already rang",
+      "he": "רק ההגדרות שלכם, ואילו נסיעות כבר צלצלו"
+    }
+  }
+}

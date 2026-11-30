@@ -19,7 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * "Run between rides too": during a trip, a little before the bus gets to a change, Rush asks Kav's planner once whether
+ * "Runs at transfers": during a trip, a little before the bus gets to a change, Rush asks Kav's planner once whether
  * a jog or a run from that stop catches an earlier connection that gets there at least the rider's "Saves at least"
  * sooner. If so: a notification and a card in the step-by-step guide, with Switch (Kav's own switch of the trip under
  * way) and Not now. It never switches by itself.
@@ -118,7 +118,7 @@ internal class Changes(
     }
 
     private fun changeKey(e: JSONObject, legs: List<JSONObject>, ride: Int): String =
-        "${e.optJSONObject("trip")?.optLong("dep")}|${Routes.tripOf(legs[ride])}|${Routes.changeAfter(legs, ride)}"
+        "${e.optJSONObject("trip")?.optLong("dep")}|${Routes.bus(legs[ride])}|${Routes.changeAfter(legs, ride)}"
 
     // Looking at a change.
 
@@ -136,19 +136,20 @@ internal class Changes(
         val alight = Routes.alights(bus)
         val from = Routes.place(bus.optJSONObject("to")) ?: return
         val to = legs.asReversed().firstNotNullOfOrNull { Routes.place(it.optJSONObject("to")) } ?: return
-        val letters = search.lastSettings
-        val ask = JSONObject().put("from", JSONArray().put(from[0]).put(from[1])).put("to", JSONArray().put(to[0]).put(to[1]))
-            .put("at", alight - Search.LOOKBACK_S).put("way", "d").put("settings", "f${letters[1]}${letters[2]}t")
-        val answer = try { kav.plan(ask.toString()) } catch (ex: Exception) { null }
-        if (answer == null) {
+        val routes = search.planned(JSONArray().put(from[0]).put(from[1]), JSONArray().put(to[0]).put(to[1]), alight,
+            search.lastSettings, null)
+        if (routes == null) {
             if (++tries < TRIES) handler.postDelayed(check, RETRY_MS) else { looked.add(key); tries = 0 }
             return
         }
         looked.add(key); tries = 0
         val eta = e.optLong("eta").takeIf { it > 0 } ?: trip.optLong("arr")
-        val found = best(JSONObject(answer), legs[change], alight, eta) ?: return
+        val found = best(routes, legs[change], alight, eta)
+        kav.log("Rush: change at ${texts.clock(alight)}: ${routes.size} routes from Kav's planner, " +
+            if (found == null) "nothing to suggest" else "a run ${(eta - found.arr) / 60} min sooner")
+        if (found == null) return
         val o = Offer(key, found.ref, ride, trip.optLong("dep"), trip.optLong("arr"), alight, found.walks, found.run,
-            runs.key(Routes.tripOf(found.ride), found.walks.sum()), Routes.line(found.ride), eta - found.arr)
+            runs.key(Routes.bus(found.ride), found.walks.sum()), Routes.line(found.ride), eta - found.arr)
         offer = o
         notifyOffer()
         refresh()
@@ -159,25 +160,25 @@ internal class Changes(
     private class Found(val ref: String, val arr: Long, val ride: JSONObject, val run: Runs.Run, val walks: List<Long>)
 
     /** The soonest route from the change a run makes, sooner by at least "Saves at least" than the trip as it is. */
-    private fun best(answer: JSONObject, planned: JSONObject, alight: Long, eta: Long): Found? {
-        val routes = answer.optJSONArray("routes") ?: return null
+    private fun best(routes: List<JSONObject>, planned: JSONObject, alight: Long, eta: Long): Found? {
         val speeds = settings.speeds
         val tightOk = settings.tightOk
         val saves = maxOf(settings.savesSeconds, Search.MIN_SAVES_S)
         var best: Found? = null
-        for (i in 0 until routes.length()) {
-            val route = routes.optJSONObject(i) ?: continue
+        for (route in routes) {
             val ref = route.optString("ref")
             val arr = route.optLong("arr")
             val legs = Routes.legs(route)
             val first = Routes.firstRide(legs)
-            if (ref.isEmpty() || first < 0 || Routes.tripOf(legs[first]) == Routes.tripOf(planned)) continue
-            if (eta - arr < saves || (best != null && best.arr <= arr)) continue
+            if (ref.isEmpty() || first < 0 || Routes.bus(legs[first]) == Routes.bus(planned)) continue
+            if (eta - arr < saves || (best != null && best.arr < arr)) continue
             val approach = Routes.approach(legs, first) ?: continue
             val metres = approach.metres(legs)
             val board = Routes.boards(legs[first])
             val choice = RunMath.choose(metres, RunMath.crossings(approach.turns(legs), metres), alight, board, speeds, tightOk,
                 RunMath.OFF_BUS_S) ?: continue
+            // At the same time at the destination, the gentler.
+            if (best != null && best.arr == arr && RunMath.effort(best.run.kind, best.run.tight) <= choice.effort) continue
             val walks = RunMath.share(choice.seconds, approach.walkMetres(legs), RunMath.OFF_BUS_S)
             best = Found(ref, arr, legs[first], Runs.Run(choice.kind, metres, choice.seconds, choice.spare, board, Runs.now()), walks)
         }
@@ -257,7 +258,7 @@ internal class Changes(
         val metres = approach.metres(legs)
         val choice = RunMath.choose(metres, RunMath.crossings(approach.turns(legs), metres), Routes.alights(legs[ride]),
             Routes.boards(legs[next]), settings.speeds, settings.tightOk, RunMath.OFF_BUS_S) ?: return null
-        return texts.stillMake(Routes.line(legs[next]), choice.kind, metres, choice.spare, choice.tight) to choice.kind
+        return texts.stillMake(Routes.line(legs[next]), choice.kind, metres, choice.spare) to choice.kind
     }
 
     // Notifications.
@@ -298,8 +299,8 @@ internal class Changes(
             .setOnlyAlertOnce(true)
             .apply { openKav()?.let(::setContentIntent) }
 
+    /** Made, or renamed in Kav's language now: Android keeps everything else the rider set for it. */
     private fun channel(m: NotificationManager) {
-        if (m.getNotificationChannel(CHANNEL) != null) return
         m.createNotificationChannel(NotificationChannel(CHANNEL, texts.channel, NotificationManager.IMPORTANCE_HIGH))
     }
 

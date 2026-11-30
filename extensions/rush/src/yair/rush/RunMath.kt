@@ -15,7 +15,11 @@ object RunMath {
     /** How to make the bus: jog or run, how long it takes in seconds, and how many seconds are left at the stop. */
     class Choice(val kind: Kind, val seconds: Int, val spare: Int) {
         val tight get() = spare < TIGHT_S
+        /** How hard it is: a jog, a run, a tight jog, a tight run. */
+        val effort get() = effort(kind, tight)
     }
+
+    fun effort(kind: Kind, tight: Boolean) = (if (tight) 2 else 0) + (if (kind == Kind.RUN) 1 else 0)
 
     /** Getting going from where a search starts. */
     const val START_S = 20
@@ -31,8 +35,11 @@ object RunMath {
     const val TIGHT_S = 60
     const val MIN_SPARE_S = 20
 
-    /** Walking pace for the comparison: no run is offered when walking makes the bus anyway. */
-    const val WALK_MS = 1.33
+    /** Kav's planner's fast walking pace, the fastest it plans. */
+    const val FAST_WALK_MS = 1.6
+
+    /** A little more look-back than the run itself gains, so the bus just out of reach is among the planner's routes. */
+    const val LOOKBACK_EXTRA_S = 30L
 
     /** No run this short. */
     const val MIN_METRES = 30
@@ -46,14 +53,12 @@ object RunMath {
 
     /**
      * How to make a bus leaving at [board] (seconds since 1970) after [metres] on foot with [crossings] crossings, setting
-     * out at [from]. A jog whenever a jog is enough, a run only when it isn't, and a tight one only when [tightOk]. Null
-     * when none makes it, or walking does anyway.
+     * out at [from]. A jog whenever a jog is enough (a bus a fast walk makes too, since Kav didn't offer it), a run only
+     * when it isn't, and a tight one only when [tightOk]. Null when none makes it.
      */
     fun choose(metres: Int, crossings: Int, from: Long, board: Long, speeds: Speeds, tightOk: Boolean, startS: Int): Choice? {
         if (metres < MIN_METRES) return null
         val window = board - from
-        val walk = seconds(metres, WALK_MS * 3.6, crossings, startS)
-        if (window - walk >= TIGHT_S) return null
         val runKmh = maxOf(speeds.runKmh, speeds.jogKmh + RUN_OVER_JOG_KMH)
         val options = listOf(Kind.JOG to (speeds.jogKmh to speeds.jogMetres), Kind.RUN to (runKmh to speeds.runMetres))
             .filter { (_, s) -> metres <= s.second }
@@ -61,6 +66,13 @@ object RunMath {
             .filter { it.spare >= MIN_SPARE_S }
         return options.firstOrNull { !it.tight } ?: if (tightOk) options.firstOrNull() else null
     }
+
+    /**
+     * How far back to ask Kav's planner for routes for a jog or a run at [kmh] up to [metres]: what it gains over Kav's
+     * fast walk at its longest, and a little more.
+     */
+    fun lookback(kmh: Double, metres: Int): Long =
+        Math.ceil(metres / FAST_WALK_MS - metres / (kmh / 3.6)).toLong().coerceAtLeast(0) + LOOKBACK_EXTRA_S
 
     /** Crossings on a walk from its turns' directions; without turns, one for each 200 m. */
     fun crossings(ways: List<String>, metres: Int): Int =

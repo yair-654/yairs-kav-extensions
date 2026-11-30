@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "name": "best-seat",
+  "displayName": "Best Seat",
+  "displayNameHe": "המקום הנכון",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 53,
+  "api": 5,
+  "description": "Which side of the bus or train to sit on for shade, or for sun, worked out from your ride's route and where the sun is. A line in navigation's Wait for and Ride cards during a trip, and, if you turn them on, notifications as your bus nears and when it's time to switch sides. The sun is worked out on your phone, without your location.",
+  "descriptionHe": "באיזה צד של האוטובוס או הרכבת לשבת בשביל צל, או בשביל שמש, לפי מסלול הנסיעה ומיקום השמש. שורה בכרטיסי ההמתנה והנסיעה בניווט בזמן נסיעה, ואם תפעילו, התראות כשהאוטובוס מתקרב וכשצריך לעבור צד. החישוב נעשה בטלפון, בלי המיקום שלכם.",
+  "icon": "icon.png",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "yair.bestseat.BestSeat"
+  },
+  "adds": [
+    "notifications",
+    "settings"
+  ],
+  "contributions": [
+    { "id": "wait", "capability": "part.nav.wait.details" },
+    { "id": "ride", "capability": "part.nav.ride.details" },
+    { "id": "boarding", "capability": "trips.follow" }
+  ],
+  "settings": [
+    {
+      "key": "side",
+      "type": "choice",
+      "label": { "en": "Side to suggest", "he": "איזה צד להציע" },
+      "default": "shade",
+      "options": [
+        { "value": "shade", "label": { "en": "Shade", "he": "צל" } },
+        { "value": "sun", "label": { "en": "Sun", "he": "שמש" } },
+        { "value": "season", "label": { "en": "Summer shade, winter sun", "he": "צל בקיץ, שמש בחורף" } }
+      ]
+    },
+    {
+      "key": "notify",
+      "type": "toggle",
+      "default": false,
+      "label": { "en": "Notify me where to sit", "he": "התראות על איפה לשבת" }
+    }
+  ],
+  "reasons": {
+    "parts": {
+      "en": "One line in navigation's Wait for and Ride cards, saying which side to sit on.",
+      "he": "שורה אחת בכרטיסי ההמתנה והנסיעה בניווט, שאומרת באיזה צד לשבת."
+    },
+    "trips.follow": {
+      "en": "Only for the notifications: to know when you're waiting at a stop or on a ride, and which one.",
+      "he": "רק בשביל ההתראות: כדי לדעת מתי אתם מחכים בתחנה או בנסיעה, ובאיזו."
+    },
+    "notifications": {
+      "en": "Only if you turn them on: as your ride nears the stop, and when it's time to switch sides, by Kav's live times.",
+      "he": "רק אם תפעילו: כשהנסיעה מתקרבת לתחנה, וכשצריך לעבור צד, לפי הזמנים בזמן אמת של Kav."
+    },
+    "settings": {
+      "en": "How the side is worked out, under the settings.",
+      "he": "הסבר איך הצד מחושב, מתחת להגדרות."
+    },
+    "data": {
+      "en": "Only your two settings.",
+      "he": "רק שתי ההגדרות שלכם."
+    }
+  },
+  "issues": "https://github.com/yair-654/yairs-kav-extensions/issues"
+}

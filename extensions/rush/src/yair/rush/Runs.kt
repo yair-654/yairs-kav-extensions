@@ -13,6 +13,9 @@ import java.io.File
 internal class Runs(context: Context) {
     class Run(val kind: RunMath.Kind, val metres: Int, val seconds: Int, val spare: Int, val board: Long, val at: Long) {
         val tight get() = spare < RunMath.TIGHT_S
+
+        /** The time to spare if the rider set out now; null once the run no longer makes the bus. */
+        fun spareNow(): Int? = (board - now() - seconds).toInt().takeIf { it >= RunMath.MIN_SPARE_S }
     }
 
     private val dir = File(context.noBackupFilesDir, "rush-extension").apply { mkdirs() }
@@ -37,7 +40,7 @@ internal class Runs(context: Context) {
         }
     }
 
-    fun key(rideTrip: String, walkSeconds: Long) = "$rideTrip|$walkSeconds"
+    fun key(bus: String, walkSeconds: Long) = "$bus|$walkSeconds"
 
     fun put(key: String, run: Run) = synchronized(runs) {
         runs.remove(key); runs[key] = run
@@ -49,7 +52,7 @@ internal class Runs(context: Context) {
 
     /** The run planned on the walk to the ride at [ride] of these legs, if any. */
     fun on(legs: List<org.json.JSONObject>, ride: Int): Run? {
-        val trip = legs.getOrNull(ride)?.let(Routes::tripOf)?.takeIf { it.isNotEmpty() } ?: return null
+        val trip = legs.getOrNull(ride)?.takeIf { Routes.kind(it) == "ride" }?.let(Routes::bus) ?: return null
         val approach = Routes.approach(legs, ride) ?: return null
         return get(key(trip, approach.seconds(legs)))
     }

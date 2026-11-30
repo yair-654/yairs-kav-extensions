@@ -25,6 +25,11 @@ internal object Routes {
 
     fun tripOf(ride: JSONObject): String = if (ride.isNull("trip")) "" else ride.optString("trip")
 
+    /** Which bus a ride is: its trip, or, when Kav has no trip for it, its line, stop and timetabled time. */
+    fun bus(ride: JSONObject): String = tripOf(ride).ifEmpty {
+        "${line(ride)}|${ride.optJSONObject("from")?.optString("stop").orEmpty()}|${ride.optLong("dep")}"
+    }
+
     fun line(ride: JSONObject): String = if (ride.isNull("lineNumber")) "" else ride.optString("lineNumber")
 
     fun place(end: JSONObject?): DoubleArray? {

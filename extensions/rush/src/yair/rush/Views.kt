@@ -3,6 +3,7 @@ package yair.rush
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -24,16 +25,30 @@ internal class Views(
 
     fun chipRow(c: Context, about: String): View? {
         val a = JSONObject(about)
-        if (a.optLong("at", -1) != 0L || a.optString("way") != "depart") return null
-        val s = search.current() ?: return null
+        val s = search.current()
+        if (a.optLong("at", -1) != 0L || a.optString("way") != "depart") {
+            if (s != null) kav.log("Rush: chip not shown: Kav's time is ${a.optLong("at")} / ${a.optString("way")}, not leave now")
+            return null
+        }
+        if (s == null) return null
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             val g = px(c, "gap4")
             setPaddingRelative(g, 0, g, 0)
         }
-        row.addView(ui.chip(c, texts.chip(s.saves), s.on) {
-            if (search.toggle()) searchAgain(c)
-        })
+        try {
+            val chip = ui.chip(c, texts.chip(s.saves), s.on) { if (search.toggle()) searchAgain(c) }
+            // Off, Kav's chip is a quiet pill that's easy to miss: a thin frame shows it's there to tap.
+            if (!s.on) chip.foreground = GradientDrawable().apply {
+                cornerRadius = 999f * c.resources.displayMetrics.density
+                setStroke(maxOf(1, px(c, "gap1") / 4), ui.color("borderStrong"))
+            }
+            row.addView(chip)
+        } catch (e: Exception) {
+            kav.log("Rush: chip couldn't be made: ${e.javaClass.simpleName}: ${e.message}")
+            return null
+        }
+        kav.log("Rush: chip shown: ${texts.chip(s.saves)}${if (s.on) " (on)" else ""}")
         return row
     }
 
@@ -57,7 +72,8 @@ internal class Views(
     fun routeLine(c: Context, about: String): View? {
         val legs = Routes.legs(JSONObject(about).optJSONObject("trip"))
         val run = runs.on(legs, Routes.firstRide(legs)) ?: return null
-        return line(c, texts.runLine(run), run, "subhead")
+        val spare = run.spareNow() ?: return null
+        return line(c, texts.runLine(run, spare), run, "subhead")
     }
 
     /** In place of the walk's line on a trip's page. Kav's own line for any other walk. */
@@ -70,7 +86,8 @@ internal class Views(
         val approach = Routes.approach(legs, ride) ?: return null
         if (approach.walks.firstOrNull() != index) return null
         val run = runs.on(legs, ride) ?: return null
-        return line(c, texts.runLine(run), run, "body")
+        val spare = run.spareNow() ?: return null
+        return line(c, texts.runLine(run, spare), run, "body")
     }
 
     /** Above a step's card in the step-by-step guide: a run on its walk, and Rush's offer at a change. */

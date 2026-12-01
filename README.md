@@ -29,7 +29,7 @@ Requires Kav 5.2 or newer (Best Seat needs Kav 5.2.5 or newer).
 
 ## Credits
 
-- None of this would've been possible without [Noam](https://github.com/ImNoammm). Thank you Noam for creating [Kav](https://github.com/ImNoammm/Kav), a superb transit app, for opening it up to extensions, and for porting these extensions to Kav's API 5 ([issue #1](https://github.com/yair-654/yairs-kav-extensions/issues/1)), which version 2.0 builds on.
+- None of this would've been possible without [Noam](https://github.com/ImNoammm). Thank you Noam for creating [Kav](https://github.com/ImNoammm/Kav), a superb transit app, for opening it up to extensions, and for assisting with porting some of the older extensions to Kav's API 5 ([issue #1](https://github.com/yair-654/yairs-kav-extensions/issues/1)). 
 - [Drishat Shalom](https://stickers.org.il) (דרישת שלום), a project of [HILMA](https://hilma.tech) and [Yad Labanim](https://yadlabanim.org): every hero in Carry Their Light comes from their site, and each story opens on Drishat Shalom's own pages, inside Kav. Visit the site, write to the families, and add the stickers you see.
 - [Hebcal.com](https://www.hebcal.com) — thank you to Hebcal for its free API, which gives Almost Shabbat its candle-lighting and sunset times and the parsha.
 - [Central Bureau of Statistics](https://www.cbs.gov.il) — its list of localities in Israel lets Almost Shabbat find the locality nearest your destination, on your phone.

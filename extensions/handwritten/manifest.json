@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "kind": "theme",
+  "name": "handwritten",
+  "displayName": "Handwritten",
+  "displayNameHe": "כתב יד",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "Kav exactly as it is, with all its text in handwriting, in Hebrew and English, about as thick as Kav's own text. Font: Playpen Sans Hebrew, made lighter (SIL Open Font License).",
+  "descriptionHe": "Kav בדיוק כמו שהיא, וכל הטקסט בכתב יד, בעברית ובאנגלית, בעובי דומה לטקסט של Kav עצמה. גופן: Playpen Sans Hebrew בגרסה דקה יותר (רישיון SIL Open Font).",
+  "icon": "icon.png",
+  "contributions": [],
+  "theme": {
+    "font": "fonts/PlaypenSansHebrewLight.ttf"
+  }
+}

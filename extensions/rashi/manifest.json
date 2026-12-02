@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "kind": "theme",
+  "name": "rashi",
+  "displayName": "Rashi",
+  "displayNameHe": "כתב רש״י",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "Kav exactly as it is, with every Hebrew letter in Rashi script. English and numbers stay as they are. Font: Noto Rashi Hebrew, Hebrew letters only (SIL Open Font License).",
+  "descriptionHe": "Kav בדיוק כמו שהיא, וכל האותיות העבריות בכתב רש״י. אנגלית ומספרים נשארים כמו שהם. גופן: Noto Rashi Hebrew, האותיות העבריות בלבד (רישיון SIL Open Font).",
+  "icon": "icon.png",
+  "contributions": [],
+  "theme": {
+    "font": "fonts/RashiHebrew.ttf"
+  }
+}

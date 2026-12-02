@@ -337,7 +337,7 @@ class OverlayRoot(context: Context, private val o: Overlay) : FrameLayout(contex
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility != View.VISIBLE) o.left(this)
+        if (visibility != View.VISIBLE) o.left(this) else o.app.recheckTrip()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

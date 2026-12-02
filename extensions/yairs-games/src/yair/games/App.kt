@@ -53,8 +53,10 @@ class App(val kav: Kav) {
     var inNav = false
     /** A trip is under way, as Kav tells it while the rider allows "Follow your trips". */
     var inTrip = false
-    /** Set by a long press on the bubble; cleared when the next trip starts, and when Kav starts again. */
+    /** Set by a long press on the bubble; cleared when another trip starts, and when Kav starts again. */
     var hiddenUntilNextTrip = false
+    /** The trip under way when the bubble was hidden (null: none), so the same trip told again doesn't bring it back. */
+    var hiddenTrip: String? = null
 
     val overlay = Overlay(this)
     val trip = TripWatch(this)
@@ -81,8 +83,36 @@ class App(val kav: Kav) {
         overlay.refresh()
     }
 
+    private val tripListener = Kav.TripListener { event -> trip.onEvent(event) }
+
+    fun listenToTrips() {
+        kav.onTrip(tripListener)
+    }
+
+    /**
+     * Kav came back on screen. A trip can end while Kav's screen is closed (End on the notification) without Kav telling
+     * extensions, so ask again: setting the listener again makes Kav tell a trip still under way at once, as "start".
+     * When nothing comes, there's no trip: the bubble follows that.
+     */
+    fun recheckTrip() {
+        if (!inTrip && !inNav) return
+        val asked = System.currentTimeMillis()
+        try {
+            kav.onTrip(tripListener)
+        } catch (e: Exception) {
+            kav.log("Couldn't ask about the trip: $e")
+        }
+        main.postDelayed({
+            if (trip.lastEventAt < asked) {
+                trip.ended()
+                overlay.refresh()
+            }
+        }, 800)
+    }
+
     fun hideBubbleUntilNextTrip(c: Context) {
         hiddenUntilNextTrip = true
+        hiddenTrip = trip.currentKey
         overlay.refresh()
         Toast.makeText(c, t("Bubble hidden until your next trip", "הבועה מוסתרת עד הנסיעה הבאה"), Toast.LENGTH_SHORT).show()
     }

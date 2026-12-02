@@ -14,7 +14,7 @@ class Games : KavExtension {
         // Over the whole screen, under Kav's own dialogs and sheets. Kav makes it again when the tab changes.
         kav.part("screen.overlay", "after") { context, _ -> app.overlay.create(context) }
         // Only told while the rider allows "Follow your trips" on the extension's page.
-        kav.onTrip { event -> app.trip.onEvent(event) }
+        app.listenToTrips()
         kav.log("Yair's games started, API ${kav.apiVersion()}")
     }
 }

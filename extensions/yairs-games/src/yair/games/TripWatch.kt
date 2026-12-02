@@ -12,6 +12,12 @@ class TripWatch(private val app: App) {
     private var lastStep = -1
     private val fired = HashSet<String>()
     private val timers = ArrayList<Runnable>()
+    /** When Kav last told about the trip (milliseconds). */
+    var lastEventAt = 0L
+        private set
+    /** Which trip is under way: when it leaves and where to, or null. */
+    var currentKey: String? = null
+        private set
 
     /** Called on a thread of Kav's. */
     fun onEvent(text: String) {
@@ -25,17 +31,26 @@ class TripWatch(private val app: App) {
     }
 
     private fun handle(e: JSONObject) {
+        lastEventAt = System.currentTimeMillis()
+        val event = e.optString("event")
+        // An arrival-time or card update that comes in just after the trip ended belongs to that trip: ignore it, so it
+        // doesn't bring the bubble back. A new trip always starts with "start" (or "step"/"replan" mid-trip).
+        if (currentKey == null && (event == "eta" || event == "shown")) return
         val step = e.optJSONObject("step")
         if (step != null) app.inNav = step.optInt("shown", -1) >= 0
         if (e.optString("event") in setOf("start", "step", "replan", "eta", "shown")) app.inTrip = true
         when (e.optString("event")) {
             "start" -> {
-                app.hiddenUntilNextTrip = false
+                // Kav tells a trip under way as "start" again when asked; only another trip brings a hidden bubble back.
+                val key = keyOf(e)
+                if (key != app.hiddenTrip) app.hiddenUntilNextTrip = false
+                currentKey = key
                 last = e
                 lastStep = step?.optInt("index", -1) ?: -1
                 reschedule()
             }
             "step" -> {
+                if (currentKey == null) currentKey = keyOf(e)
                 last = e
                 val index = step?.optInt("index", -1) ?: -1
                 if (index != lastStep && step != null) {
@@ -46,6 +61,8 @@ class TripWatch(private val app: App) {
             }
             "replan" -> {
                 last = e
+                currentKey = keyOf(e)
+                if (app.hiddenUntilNextTrip) app.hiddenTrip = currentKey
                 lastStep = step?.optInt("index", -1) ?: -1
                 app.overlay.autoPause(app.t("Your route changed", "המסלול שלך השתנה"))
                 reschedule()
@@ -57,12 +74,7 @@ class TripWatch(private val app: App) {
             }
             "shown" -> last = e
             "end" -> {
-                last = null
-                lastStep = -1
-                app.inNav = false
-                app.inTrip = false
-                cancelTimers()
-                fired.clear()
+                ended()
                 val message = if (e.optString("reason") == "arrived") app.t("You've arrived", "הגעתם")
                 else app.t("Trip ended", "הנסיעה הסתיימה")
                 app.overlay.autoPause(message)
@@ -71,6 +83,20 @@ class TripWatch(private val app: App) {
         }
         app.overlay.refresh()
     }
+
+    /** No trip any more: forget it and stop its timers. */
+    fun ended() {
+        last = null
+        lastStep = -1
+        currentKey = null
+        app.inNav = false
+        app.inTrip = false
+        cancelTimers()
+        fired.clear()
+    }
+
+    private fun keyOf(e: JSONObject): String =
+        "${e.optJSONObject("trip")?.optLong("dep", 0L) ?: 0L}:${e.optString("to", "")}"
 
     /** Sets the timers for the step the trip is on: before the bus comes, or before getting off. */
     fun reschedule() {

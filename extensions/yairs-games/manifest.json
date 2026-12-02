@@ -1,0 +1,114 @@
+{
+  "format": 1,
+  "name": "yairs-games",
+  "displayName": "Yair's games",
+  "displayNameHe": "המשחקים של יאיר",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "Small games to play during your trip, from a bubble over Kav. They pause before your stops.",
+  "descriptionHe": "משחקים קטנים לנסיעה, מבועה שמעל Kav. הם נעצרים לפני התחנות שלך.",
+  "icon": "icon.png",
+  "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "yair.games.Games"
+  },
+  "adds": [
+    "settings"
+  ],
+  "contributions": [
+    {
+      "id": "overlay",
+      "capability": "part.screen.overlay"
+    },
+    {
+      "id": "follow",
+      "capability": "trips.follow"
+    }
+  ],
+  "settings": [
+    {
+      "key": "bubble.where",
+      "type": "choice",
+      "label": {
+        "en": "Where the bubble shows",
+        "he": "איפה הבועה מופיעה"
+      },
+      "default": "nav",
+      "options": [
+        {
+          "value": "nav",
+          "label": {
+            "en": "In navigation only",
+            "he": "רק בניווט"
+          }
+        },
+        {
+          "value": "all",
+          "label": {
+            "en": "On every screen",
+            "he": "בכל מסך"
+          }
+        }
+      ]
+    },
+    {
+      "key": "pause",
+      "type": "choice",
+      "label": {
+        "en": "Pause game before your stops",
+        "he": "השהיית המשחק לפני התחנות שלך"
+      },
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": {
+            "en": "Off",
+            "he": "כבוי"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "en": "1 min before",
+            "he": "דקה לפני"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "en": "2 min before",
+            "he": "2 דקות לפני"
+          }
+        },
+        {
+          "value": "3",
+          "label": {
+            "en": "3 min before",
+            "he": "3 דקות לפני"
+          }
+        },
+        {
+          "value": "5",
+          "label": {
+            "en": "5 min before",
+            "he": "5 דקות לפני"
+          }
+        }
+      ]
+    }
+  ],
+  "reasons": {
+    "parts": {
+      "en": "Draws the games bubble and the game window over Kav",
+      "he": "מציג את בועת המשחקים ואת חלון המשחק מעל Kav"
+    },
+    "data": {
+      "en": "Keeps your settings, scores and saved games on this phone",
+      "he": "שומר את ההגדרות, הניקוד והמשחקים השמורים בטלפון הזה"
+    }
+  }
+}

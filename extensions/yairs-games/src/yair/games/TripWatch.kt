@@ -27,6 +27,7 @@ class TripWatch(private val app: App) {
     private fun handle(e: JSONObject) {
         val step = e.optJSONObject("step")
         if (step != null) app.inNav = step.optInt("shown", -1) >= 0
+        if (e.optString("event") in setOf("start", "step", "replan", "eta", "shown")) app.inTrip = true
         when (e.optString("event")) {
             "start" -> {
                 app.hiddenUntilNextTrip = false
@@ -59,6 +60,7 @@ class TripWatch(private val app: App) {
                 last = null
                 lastStep = -1
                 app.inNav = false
+                app.inTrip = false
                 cancelTimers()
                 fired.clear()
                 val message = if (e.optString("reason") == "arrived") app.t("You've arrived", "הגעתם")

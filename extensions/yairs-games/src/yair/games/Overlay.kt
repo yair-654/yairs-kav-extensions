@@ -110,7 +110,12 @@ class Overlay(val app: App) {
     /** Shows or hides the bubble, and places everything. */
     fun refresh() {
         val b = bubble ?: return
-        val show = !windowOpen && !app.hiddenUntilNextTrip && (app.bubbleEverywhere || app.inNav)
+        val where = when (app.bubbleWhere) {
+            "all" -> true
+            "nav" -> app.inNav
+            else -> app.inTrip
+        }
+        val show = !windowOpen && !app.hiddenUntilNextTrip && where
         b.visibility = if (show) View.VISIBLE else View.GONE
         layoutAll()
     }

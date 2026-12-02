@@ -3,8 +3,8 @@
   "name": "yairs-games",
   "displayName": "Yair's games",
   "displayNameHe": "המשחקים של יאיר",
-  "version": "1.0.0",
-  "release": 1,
+  "version": "1.0.1",
+  "release": 2,
   "minKav": 48,
   "api": 5,
   "description": "Small games to play during your trip, from a bubble over Kav. They pause before your stops.",
@@ -36,8 +36,15 @@
         "en": "Where the bubble shows",
         "he": "איפה הבועה מופיעה"
       },
-      "default": "nav",
+      "default": "trip",
       "options": [
+        {
+          "value": "trip",
+          "label": {
+            "en": "On every screen during a trip",
+            "he": "בכל מסך, בזמן נסיעה"
+          }
+        },
         {
           "value": "nav",
           "label": {
@@ -48,8 +55,8 @@
         {
           "value": "all",
           "label": {
-            "en": "On every screen",
-            "he": "בכל מסך"
+            "en": "On every screen, always",
+            "he": "בכל מסך, תמיד"
           }
         }
       ]

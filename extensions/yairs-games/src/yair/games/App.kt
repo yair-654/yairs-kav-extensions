@@ -40,7 +40,8 @@ class App(val kav: Kav) {
     val prefs: SharedPreferences = kav.context().getSharedPreferences("org.yair.games", Context.MODE_PRIVATE)
 
     // Settings, as the rider set them.
-    var bubbleEverywhere = false
+    /** Where the bubble shows: "trip" (every screen while a trip is under way, the default), "nav" or "all". */
+    var bubbleWhere = "trip"
     var pauseMinutes = 0 // 0 = never pause by itself (the default)
 
     val bus2048 = Bus2048(this)
@@ -50,6 +51,8 @@ class App(val kav: Kav) {
 
     /** Navigation is open, as Kav tells it while the rider allows "Follow your trips". */
     var inNav = false
+    /** A trip is under way, as Kav tells it while the rider allows "Follow your trips". */
+    var inTrip = false
     /** Set by a long press on the bubble; cleared when the next trip starts, and when Kav starts again. */
     var hiddenUntilNextTrip = false
 
@@ -68,7 +71,7 @@ class App(val kav: Kav) {
 
     fun applySettings(json: String?) {
         val s = try { JSONObject(json ?: "{}") } catch (e: Exception) { JSONObject() }
-        bubbleEverywhere = s.optString("bubble.where", "nav") == "all"
+        bubbleWhere = s.optString("bubble.where", "trip").let { if (it == "nav" || it == "all") it else "trip" }
         pauseMinutes = s.optString("pause", "off").toIntOrNull() ?: 0 // "off" is 0
     }
 
@@ -96,8 +99,8 @@ class App(val kav: Kav) {
             setPadding(0, pad, 0, pad)
         }
         box.addView(line(t(
-            "For the bubble in navigation and for pausing before your stops, turn on Follow your trips on this page.",
-            "כדי שהבועה תופיע בניווט ושהמשחק ייעצר לפני התחנות שלך, הפעילו בעמוד הזה את המעקב אחרי הנסיעות שלך."
+            "For the bubble during a trip or in navigation, and for pausing before your stops, turn on Follow your trips on this page.",
+            "כדי שהבועה תופיע בזמן נסיעה או בניווט, ושהמשחק ייעצר לפני התחנות שלך, הפעילו בעמוד הזה את המעקב אחרי הנסיעות שלך."
         )))
         box.addView(line(t(
             "Long-press the bubble to hide it until your next trip.",

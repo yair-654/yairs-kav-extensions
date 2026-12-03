@@ -35,7 +35,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 | Theme | What it does |
 |---|---|
 | **Handwritten** | Kav exactly as it is, with all its text in handwriting, in Hebrew and English. |
-| **Rashi** | Kav exactly as it is, with every Hebrew letter in Rashi script (כתב רש״י). English and numbers stay as they are. |
+| **Rashi Script** | Kav exactly as it is, with every Hebrew letter in Rashi script (כתב רש״י). English and numbers stay as they are. |
  
 ## Credits
  

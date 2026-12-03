@@ -344,6 +344,11 @@ class TripCard(private val ext: WeatherExtension, private val c: Context, privat
             body.addView(note(t("No IMS forecast for the places on this route", "אין תחזית של השירות המטאורולוגי למקומות במסלול הזה")))
             return
         }
+        if (items.all { it.status == Weather.Status.NETWORK }) {
+            body.addView(note(t("Can't reach IMS (ims.gov.il) from this phone right now, so there's no forecast. It will be tried again in a few minutes.",
+                "אין כרגע חיבור לשירות המטאורולוגי (ims.gov.il) מהטלפון הזה, ולכן אין תחזית. החיבור ינוסה שוב בעוד כמה דקות.")))
+            return
+        }
         if (hint != null) {
             body.addView(TextView(c).apply {
                 text = hint

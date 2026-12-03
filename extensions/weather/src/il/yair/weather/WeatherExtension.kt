@@ -50,7 +50,7 @@ class WeatherExtension : KavExtension {
     fun t(en: String, he: String): String = if (hebrew) he else en
 
     companion object {
-        private const val VERSION = "2.0.2"
+        private const val VERSION = "2.0.3"
         private const val FORECAST_URL = "https://ims.gov.il/en/full_forecast_data/%d"
         private const val WARNINGS_URL = "https://ims.gov.il/en/warnings"          // carries both languages
         private const val CODES_URL = "https://ims.gov.il/he/weather_codes"        // desc in Hebrew, desc_en in English
@@ -186,21 +186,79 @@ class WeatherExtension : KavExtension {
 
     // ---------------- Networking ----------------
 
+    private val loggedFailures = HashSet<String>()
+
+    /**
+     * A GET to IMS: the body of a 200 answer, or null. A failed request is tried once more at once (IMS sometimes drops
+     * a connection that works the next time). Why it failed goes to the log, once per reason, so a rider's log says
+     * what blocks IMS on their phone.
+     */
     private fun httpGet(url: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 8000
-            conn.readTimeout = 15000
-            conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", "WeatherKavExt/$VERSION (Kav extension)")
-            if (conn.responseCode != 200) return null
-            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-        } catch (e: Exception) {
-            null
-        } finally {
-            try { conn?.disconnect() } catch (e: Exception) { }
+        var why = ""
+        for (attempt in 1..2) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 15000
+                conn.setRequestProperty("Accept", "application/json")
+                conn.setRequestProperty("User-Agent", "WeatherKavExt/$VERSION (Kav extension)")
+                val code = conn.responseCode
+                if (code == 200) return BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                why = "HTTP $code"
+            } catch (e: Exception) {
+                why = describe(e)
+            } finally {
+                try { conn?.disconnect() } catch (e: Exception) { }
+            }
         }
+        val reason = why.substringBefore(':')
+        val (first, firstEver) = synchronized(loggedFailures) { Pair(loggedFailures.add(reason), loggedFailures.size == 1) }
+        if (first) kav.log("IMS request failed twice (${URL(url).path}): $why")
+        if (firstEver) kav.log("IMS connection check: ${connectionCheck()}")
+        return null
+    }
+
+    /** An error and what caused it, down to the root ("SSLHandshakeException: … ← CertPathValidatorException: …"). */
+    private fun describe(e: Throwable): String {
+        val chain = generateSequence(e) { it.cause?.takeIf { c -> c !== it } }.take(4)
+        return chain.joinToString(" ← ") { it.javaClass.simpleName + (it.message?.let { m -> ": " + m.take(120) } ?: "") }
+    }
+
+    /**
+     * What the phone's connection looks like, said once, the first time IMS can't be reached: the Android version,
+     * the network in use (Wi-Fi, mobile data, a VPN such as an ad blocker's), whether Android's Private DNS is on, and
+     * what the name ims.gov.il resolves to on this phone. Nothing about the rider: no addresses of theirs, no places.
+     */
+    private fun connectionCheck(): String {
+        val parts = ArrayList<String>()
+        parts.add("Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+        try {
+            val cm = kav.context().getSystemService(android.net.ConnectivityManager::class.java)
+            val net = cm.activeNetwork
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps == null) parts.add("no active network")
+            else {
+                val via = listOfNotNull(
+                    "Wi-Fi".takeIf { caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) },
+                    "mobile data".takeIf { caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) },
+                    "VPN".takeIf { caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) })
+                parts.add("network: " + via.ifEmpty { listOf("other") }.joinToString(" + ") +
+                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "" else " (not validated)")
+            }
+            // Private DNS is Android 9 and up; asking an older one would throw an Error, not an Exception.
+            if (android.os.Build.VERSION.SDK_INT >= 28) cm.getLinkProperties(net)?.let { lp ->
+                parts.add(if (lp.isPrivateDnsActive) "Private DNS on" + (lp.privateDnsServerName?.let { " ($it)" } ?: "") else "Private DNS off")
+            }
+        } catch (e: Exception) {
+            parts.add("network unknown (${e.javaClass.simpleName})")
+        }
+        parts.add(try {
+            "ims.gov.il is " + java.net.InetAddress.getAllByName("ims.gov.il").joinToString(", ") { it.hostAddress ?: "?" }
+        } catch (e: Exception) {
+            "ims.gov.il doesn't resolve (${e.javaClass.simpleName})"
+        })
+        return parts.joinToString(" · ")
     }
 
     // ---------------- IMS places ----------------
@@ -278,7 +336,9 @@ class WeatherExtension : KavExtension {
             if (cached != null && now - cached.fetchedAt < FORECAST_TTL_MS) return cached
             val failed = forecastFailedAt[lid]
             if (failed == null || now - failed > RETRY_SHORT_MS) {
-                val f = httpGet(String.format(Locale.US, FORECAST_URL, lid))?.let { IMS.parseForecast(it, lid) }
+                val body = httpGet(String.format(Locale.US, FORECAST_URL, lid))
+                val f = body?.let { IMS.parseForecast(it, lid) }
+                if (body != null && f == null) kav.log("IMS forecast for place $lid not readable: ${body.take(150)}")
                 if (f != null) {
                     synchronized(forecasts) { forecasts[lid] = f }
                     forecastFailedAt.remove(lid)

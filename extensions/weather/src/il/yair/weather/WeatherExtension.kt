@@ -3,6 +3,7 @@ package il.yair.weather
 import android.os.Handler
 import android.os.Looper
 import android.util.AtomicFile
+import android.view.View
 import il.yair.weather.IMS.Kind
 import kav.kavapp.api.Kav
 import kav.kavapp.api.KavExtension
@@ -26,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Weather: a line under each search result with the trip's main weather, a card on the trip's page with the
@@ -41,8 +43,15 @@ class WeatherExtension : KavExtension {
     lateinit var bridge: KavBridge
     val main = Handler(Looper.getMainLooper())
 
-    /** Cards' work (one task per card), and fetches (which never wait on each other, so the two pools can't deadlock). */
-    val cardPool: ExecutorService = Executors.newFixedThreadPool(3) { r -> Thread(r, "Weather-card").apply { isDaemon = true } }
+    /**
+     * Cards' work (one task per card), newest first: Kav makes a result's line again each time its live times change, so
+     * the newest lines are the ones on screen, and a line already gone skips its work (ResultsLine). Fetches have their
+     * own pool and never wait on each other, so the two pools can't deadlock.
+     */
+    val cardPool: ExecutorService = java.util.concurrent.ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
+        object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+            override fun offer(e: Runnable): Boolean = offerFirst(e)
+        }) { r -> Thread(r, "Weather-card").apply { isDaemon = true } }
     private val fetchPool: ExecutorService = Executors.newFixedThreadPool(4) { r -> Thread(r, "Weather-fetch").apply { isDaemon = true } }
     private val saver: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "Weather-save").apply { isDaemon = true } }
 
@@ -50,7 +59,7 @@ class WeatherExtension : KavExtension {
     fun t(en: String, he: String): String = if (hebrew) he else en
 
     companion object {
-        private const val VERSION = "2.0.3"
+        private const val VERSION = "2.1.0"
         private const val FORECAST_URL = "https://ims.gov.il/en/full_forecast_data/%d"
         private const val WARNINGS_URL = "https://ims.gov.il/en/warnings"          // carries both languages
         private const val CODES_URL = "https://ims.gov.il/he/weather_codes"        // desc in Hebrew, desc_en in English
@@ -58,6 +67,7 @@ class WeatherExtension : KavExtension {
         private const val STALE_MAX_MS = 12L * 60 * 60 * 1000   // offline, an older one is still shown up to 12 hours
         private const val RETRY_SHORT_MS = 2L * 60 * 1000       // after a failed fetch, wait this long before trying again
         private const val RETRY_LONG_MS = 10L * 60 * 1000
+        private const val PLACES_TTL_MS = 24L * 60 * 60 * 1000  // IMS's place list is downloaded again once a day
         private const val WARNINGS_TTL_MS = 10L * 60 * 1000
         private const val TRIP_TTL_MS = 5L * 60 * 1000           // a trip's forecasts are kept this long (results scroll)
         private const val HOUR_WINDOW_SEC = 2L * 60 * 60         // the nearest hourly block must be within 2 h
@@ -117,6 +127,7 @@ class WeatherExtension : KavExtension {
     private fun settingsChanged(all: String?) {
         val was = units.mapIcons
         units = readUnits(all)
+        lineMemory.clear()
         if (was && !units.mapIcons) clearMap()
     }
 
@@ -145,6 +156,7 @@ class WeatherExtension : KavExtension {
     /** Takes the new order at once and writes it on a thread of its own: the settings screen never waits for the disk. */
     fun saveKinds(cfg: KindConfig) {
         kinds = cfg
+        lineMemory.clear()
         saver.execute { writeKinds(cfg) }
     }
 
@@ -178,6 +190,7 @@ class WeatherExtension : KavExtension {
         kav.settingsScreen { c, _ -> SettingsScreen(this, c).view() }
         kav.map().onTap { id, c -> mapItems[id]?.let { Detail(this).show(it, c) } }
         kav.onTrip { event -> tripEvent(event) }
+        watchConnection()
 
         // Load the IMS place list and warnings now, so the first search's lines don't all race to fetch them.
         fetchPool.execute { ensureCities(); currentWarnings() }
@@ -187,36 +200,205 @@ class WeatherExtension : KavExtension {
     // ---------------- Networking ----------------
 
     private val loggedFailures = HashSet<String>()
+    @Volatile private var connectionChecked = false
+
+    /** When IMS last couldn't be reached (0: it can). For 2 minutes after that, requests don't even try. */
+    @Volatile private var imsDownAt = 0L
+
+    private fun imsDown(): Boolean = imsDownAt != 0L && System.currentTimeMillis() - imsDownAt < RETRY_SHORT_MS
 
     /**
      * A GET to IMS: the body of a 200 answer, or null. A failed request is tried once more at once (IMS sometimes drops
-     * a connection that works the next time). Why it failed goes to the log, once per reason, so a rider's log says
-     * what blocks IMS on their phone.
+     * a connection that works the next time). When that fails too, IMS counts as unreachable: the other requests skip
+     * it for 2 minutes, or until the connection changes or a request gets through. Why it failed goes to the log, once
+     * per reason, so a rider's log says what blocks IMS on their phone.
      */
     private fun httpGet(url: String): String? {
+        if (imsDown()) return null
         var why = ""
         for (attempt in 1..2) {
             var conn: HttpURLConnection? = null
             try {
                 conn = URL(url).openConnection() as HttpURLConnection
+                (conn as? HttpsURLConnection)?.let { c -> Trust.factory(kav)?.let { c.sslSocketFactory = it } }
                 conn.connectTimeout = 8000
                 conn.readTimeout = 15000
                 conn.setRequestProperty("Accept", "application/json")
                 conn.setRequestProperty("User-Agent", "WeatherKavExt/$VERSION (Kav extension)")
                 val code = conn.responseCode
-                if (code == 200) return BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                if (code == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    reached()
+                    return body
+                }
+                // IMS answered, so it's reachable: this is about the one request, not the connection.
+                reached()
                 why = "HTTP $code"
+                break
             } catch (e: Exception) {
                 why = describe(e)
+                if (attempt == 2) unreachable()
             } finally {
                 try { conn?.disconnect() } catch (e: Exception) { }
             }
         }
         val reason = why.substringBefore(':')
-        val (first, firstEver) = synchronized(loggedFailures) { Pair(loggedFailures.add(reason), loggedFailures.size == 1) }
-        if (first) kav.log("IMS request failed twice (${URL(url).path}): $why")
-        if (firstEver) kav.log("IMS connection check: ${connectionCheck()}")
+        val first = synchronized(loggedFailures) { loggedFailures.add(reason) }
+        if (first) kav.log("IMS request failed (${URL(url).path}): $why")
+        if (why.startsWith("HTTP")) return null
+        if (!connectionChecked) {
+            connectionChecked = true
+            kav.log("IMS connection check: ${connectionCheck()}")
+        }
         return null
+    }
+
+    // ---------------- Results lines kept in memory ----------------
+
+    /** What a results line said, and for which departure (seconds). */
+    class LineMemory(val dep: Long, val verdict: String, val warning: Pair<String, IMS.Warning>?)
+
+    /**
+     * The last thing each route's results line said, so a line Kav makes again (its live times changed) shows it at once
+     * and then refreshes. Keyed by the route's legs and places without their times; a departure within 15 minutes counts
+     * as the same trip (the forecasts are hourly). Cleared when the rider changes a setting. Any thread.
+     */
+    val lineMemory = LineMemories()
+
+    inner class LineMemories {
+        private val map = object : LinkedHashMap<String, MutableList<LineMemory>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableList<LineMemory>>?): Boolean = size > 150
+        }
+
+        private fun key(trip: JSONObject): Pair<String, Long>? {
+            val legs = trip.optJSONArray("legs") ?: return null
+            val sb = StringBuilder(if (hebrew) "he|" else "en|")
+            var dep = 0L
+            for (i in 0 until legs.length()) {
+                val l = legs.optJSONObject(i) ?: continue
+                if (dep == 0L) dep = l.optLong("dep")
+                sb.append(l.optString("kind"))
+                for (end in listOf("from", "to")) l.optJSONObject(end)?.let {
+                    sb.append(String.format(Locale.US, "@%.4f,%.4f", it.optDouble("lat"), it.optDouble("lon")))
+                }
+                sb.append(';')
+            }
+            return if (dep > 0) Pair(sb.toString(), dep) else null
+        }
+
+        fun get(trip: JSONObject): LineMemory? {
+            val (k, dep) = key(trip) ?: return null
+            return synchronized(map) { map[k]?.minByOrNull { Math.abs(it.dep - dep) }?.takeIf { Math.abs(it.dep - dep) <= 15 * 60 } }
+        }
+
+        fun put(trip: JSONObject, verdict: String, warning: Pair<String, IMS.Warning>?) {
+            val (k, dep) = key(trip) ?: return
+            synchronized(map) {
+                val list = map.getOrPut(k) { ArrayList() }
+                list.removeAll { Math.abs(it.dep - dep) <= 15 * 60 }
+                list.add(LineMemory(dep, verdict, warning))
+                if (list.size > 12) list.removeAt(0)
+            }
+        }
+
+        fun clear() = synchronized(map) { map.clear() }
+    }
+
+    // ---------------- The log ----------------
+
+    private val loggedEmpty = HashSet<String>()
+
+    /** Why a results line has no weather, said once per reason until the connection changes, not once per line. */
+    fun logEmptyLine(why: String) {
+        if (synchronized(loggedEmpty) { loggedEmpty.add(why) }) kav.log("results line empty: $why")
+    }
+
+    // ---------------- Coming back when the connection does ----------------
+
+    /**
+     * Lines, cards and rows on screen that are missing weather because IMS couldn't be reached, each with how to load it
+     * again. Held weakly by their views, so a closed screen's views just go; the reload never holds its view (it's
+     * given it), so it can't keep a screen alive. Main thread only.
+     */
+    private val waiting = java.util.WeakHashMap<View, (View) -> Unit>()
+    private var probing = false
+
+    /** This view needs IMS: load it again once IMS can be reached. Any thread. */
+    fun retryWhenBack(v: View, reload: (View) -> Unit) = main.post { waiting[v] = reload; probeLater() }
+
+    /** This view has what it needs. Any thread. */
+    fun doneWaiting(v: View) = main.post { waiting.remove(v) }
+
+    /** A request got through: if IMS had been unreachable, everything waiting tries again now. Any thread. */
+    private fun reached() {
+        if (imsDownAt == 0L && !hadFailure) return
+        imsDownAt = 0L
+        hadFailure = false
+        kav.log("IMS can be reached again: reloading")
+        retryNow()
+    }
+
+    @Volatile private var hadFailure = false
+
+    private fun unreachable() {
+        hadFailure = true
+        imsDownAt = System.currentTimeMillis()
+        main.post { probeLater() }
+    }
+
+    /** What failed is tried again now: the place list, forecasts, warnings, codes, and every view waiting for them. */
+    private fun retryNow() {
+        citiesTriedAt = 0L
+        forecastFailedAt.clear()
+        warningsTriedAt = 0L
+        codesTriedAt = 0L
+        synchronized(loggedEmpty) { loggedEmpty.clear() }
+        main.post {
+            val all = waiting.entries.map { it.key to it.value }
+            waiting.clear()
+            for ((v, reload) in all) try { reload(v) } catch (e: Exception) { kav.log("reload: $e") }
+        }
+    }
+
+    /**
+     * While something on screen waits for IMS, tries IMS again every 2 minutes (a VPN changing servers doesn't always
+     * change the phone's network, so there may be no other sign the connection is back). Nothing waiting on screen:
+     * no tries. Main thread.
+     */
+    private fun probeLater() {
+        if (probing) return
+        probing = true
+        main.postDelayed({
+            probing = false
+            if (waiting.keys.none { it.isAttachedToWindow }) return@postDelayed
+            fetchPool.execute {
+                // Any answer will do: one that gets through reloads everything waiting (reached()).
+                imsDownAt = 0L
+                httpGet(WARNINGS_URL)
+                if (hadFailure) main.post { probeLater() }
+            }
+        }, RETRY_SHORT_MS + 1000)
+    }
+
+    /**
+     * The phone's connection changed (a VPN turned on or off, another network): if IMS had been unreachable, it's
+     * tried again at once, with the phone's certificates read afresh.
+     */
+    private fun watchConnection() {
+        try {
+            val cm = kav.context().getSystemService(android.net.ConnectivityManager::class.java)
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (!hadFailure) return
+                    Trust.reset()
+                    imsDownAt = 0L
+                    kav.log("the phone's connection changed: trying IMS again")
+                    retryNow()
+                }
+            })
+        } catch (e: Exception) {
+            kav.log("can't follow the phone's connection: $e")
+        }
     }
 
     /** An error and what caused it, down to the root ("SSLHandshakeException: … ← CertPathValidatorException: …"). */
@@ -226,7 +408,7 @@ class WeatherExtension : KavExtension {
     }
 
     /**
-     * What the phone's connection looks like, said once, the first time IMS can't be reached: the Android version,
+     * What the phone's connection looks like, said once per Kav start, the first time IMS can't be reached: the Android version,
      * the network in use (Wi-Fi, mobile data, a VPN such as an ad blocker's), whether Android's Private DNS is on, and
      * what the name ims.gov.il resolves to on this phone. Nothing about the rider: no addresses of theirs, no places.
      */
@@ -265,39 +447,95 @@ class WeatherExtension : KavExtension {
 
     private val cityLock = Any()
     @Volatile private var cities: Map<Int, IMS.City> = emptyMap()
-    @Volatile private var citiesFull = false
-    private var citiesTriedAt = 0L
+    @Volatile private var citiesAt = 0L          // when the list in use was downloaded
+    @Volatile private var citiesTriedAt = 0L
+    private var citiesRead = false               // the saved list has been read (under cityLock)
+    @Volatile private var citiesRefreshing = false
+    private var citiesFailLogged = false
+
+    /** Whether IMS's place list is here; without it, no place has a forecast, as when IMS can't be reached. */
+    val placesKnown: Boolean get() = cities.isNotEmpty()
 
     /**
-     * IMS's place list, fetched once in both languages. Only one thread fetches; the others wait for it, so nobody
-     * reads a half-filled list (that race is what left some result lines empty). Offline, the built-in list is used and
-     * the full one is tried again after 10 minutes.
+     * IMS's place list, in both languages. It's kept on the phone, so the first search after Kav opens doesn't wait for
+     * it, and downloaded again once a day (in the background, while the saved one is used). With no list at all, it's
+     * downloaded now, by one thread while the others wait for it, so nobody reads a half-filled list; when that fails
+     * it's tried again after 2 minutes at the soonest, or as soon as IMS can be reached.
      */
     fun ensureCities(): Map<Int, IMS.City> {
-        if (citiesFull) return cities
+        val now = System.currentTimeMillis()
+        if (cities.isNotEmpty() && now - citiesAt < PLACES_TTL_MS) return cities
         synchronized(cityLock) {
-            if (citiesFull) return cities
-            val now = System.currentTimeMillis()
-            if (cities.isNotEmpty() && now - citiesTriedAt < RETRY_LONG_MS) return cities
-            citiesTriedAt = now
-            val enBody = httpGet("https://ims.gov.il/en/locations_info")
-            val heBody = httpGet("https://ims.gov.il/he/locations_info")
-            val en = enBody?.let { IMS.parseLocations(it) }
-            val he = heBody?.let { IMS.parseLocations(it) }
-            val base = en?.takeIf { it.isNotEmpty() } ?: he?.takeIf { it.isNotEmpty() }
-            if (base != null) {
-                val regions = IMS.parseRegions(enBody ?: heBody ?: "")
-                val m = HashMap<Int, IMS.City>()
-                for ((lid, p) in base) {
-                    m[lid] = IMS.City(lid, en?.get(lid)?.first ?: "", he?.get(lid)?.first ?: "", p.second, p.third, regions[lid])
+            if (!citiesRead) { citiesRead = true; readPlaces() }
+            if (cities.isNotEmpty()) {
+                if (now - citiesAt >= PLACES_TTL_MS && !citiesRefreshing && now - citiesTriedAt >= RETRY_SHORT_MS) {
+                    citiesRefreshing = true
+                    citiesTriedAt = now
+                    fetchPool.execute { try { downloadPlaces() } finally { citiesRefreshing = false } }
                 }
-                cities = m
-                citiesFull = en != null && he != null
-            } else {
-                if (cities.isEmpty()) cities = IMS.builtinLocations()
-                kav.log("IMS place list unreachable: using the ${cities.size} built-in places for now")
+                return cities
             }
+            if (now - citiesTriedAt < RETRY_SHORT_MS) return cities
+            citiesTriedAt = now
+            downloadPlaces()
             return cities
+        }
+    }
+
+    /** Downloads the list in both languages; a whole one replaces the list in use and is saved. */
+    private fun downloadPlaces() {
+        val enBody = httpGet("https://ims.gov.il/en/locations_info")
+        val heBody = httpGet("https://ims.gov.il/he/locations_info")
+        val m = IMS.cities(enBody, heBody)
+        if (m == null) {
+            if (cities.isEmpty() && !citiesFailLogged) {
+                citiesFailLogged = true
+                kav.log("IMS place list unreachable: no forecasts until IMS can be reached")
+            }
+            return
+        }
+        if (enBody != null && heBody != null) {
+            cities = m
+            citiesAt = System.currentTimeMillis()
+            citiesFailLogged = false
+            saver.execute { writePlaces(enBody, heBody, citiesAt) }
+        } else if (cities.isEmpty()) {
+            cities = m   // one language is better than none; the whole list is tried again in 2 minutes
+        }
+    }
+
+    private fun placesFile(): AtomicFile {
+        val safe = kav.id().replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return AtomicFile(File(kav.context().filesDir, "ext-$safe-places.json"))
+    }
+
+    /** The list saved last time, as IMS sent it, with when it was downloaded. Under cityLock. */
+    private fun readPlaces() {
+        try {
+            val f = placesFile()
+            if (!f.baseFile.exists()) return
+            val o = JSONObject(String(f.readFully(), Charsets.UTF_8))
+            val m = IMS.cities(o.optString("en").ifEmpty { null }, o.optString("he").ifEmpty { null }) ?: return
+            cities = m
+            citiesAt = o.optLong("at", 0L).takeIf { it <= System.currentTimeMillis() } ?: 0L
+        } catch (e: Exception) {
+            kav.log("could not read the saved IMS place list: $e")
+        }
+    }
+
+    private fun writePlaces(en: String, he: String, at: Long) {
+        val f = try { placesFile() } catch (e: Exception) { kav.log("could not save the IMS place list: $e"); return }
+        val out = try { f.startWrite() } catch (e: Exception) { kav.log("could not save the IMS place list: $e"); return }
+        try {
+            val o = JSONObject()
+            o.put("at", at)
+            o.put("en", en)
+            o.put("he", he)
+            out.write(o.toString().toByteArray(Charsets.UTF_8))
+            f.finishWrite(out)
+        } catch (e: Exception) {
+            f.failWrite(out)
+            kav.log("could not save the IMS place list: $e")
         }
     }
 
@@ -458,8 +696,13 @@ class WeatherExtension : KavExtension {
 
     // ---------------- The places on a trip ----------------
 
-    /** One place the rider is outside at: the nearest IMS place (null: none nearby), the stop's name, when (seconds). */
-    class RoutePoint(val city: IMS.City?, val stopName: String, val time: Long, val lat: Double, val lon: Double)
+    /**
+     * One place the rider is outside at: the nearest IMS place (null: none nearby), the stop's name, when (seconds), its
+     * town from Kav's timetable ("" when unknown), and whether it's a stop (not the rider's location or a saved place,
+     * whose name is borrowed from the nearest stop on the trip).
+     */
+    class RoutePoint(val city: IMS.City?, val stopName: String, val time: Long, val lat: Double, val lon: Double,
+                     val town: String = "", val isStop: Boolean = true)
 
     /** A JSON field as text, with JSON null, "null" and "" all meaning none (optString turns null into "null"). */
     private fun str(o: JSONObject, key: String): String? =
@@ -473,14 +716,15 @@ class WeatherExtension : KavExtension {
      */
     fun routePoints(trip: JSONObject): List<RoutePoint> {
         val legs = trip.optJSONArray("legs") ?: return emptyList()
-        class Raw(val lat: Double, val lon: Double, var name: String?, val t: Long)
+        class Raw(val lat: Double, val lon: Double, var name: String?, val t: Long, val code: Int) { val own = name != null }
         val raw = ArrayList<Raw>()
         fun add(p: JSONObject?, t: Long) {
             if (p == null || t <= 0) return
             val lat = p.optDouble("lat", 0.0)
             val lon = p.optDouble("lon", 0.0)
             if (lat == 0.0 && lon == 0.0) return
-            raw.add(Raw(lat, lon, str(p, "name"), t))
+            val code = str(p, "stop")?.takeIf { it.startsWith("il.mot/gtfs/stop/") }?.substringAfterLast('/')?.toIntOrNull() ?: 0
+            raw.add(Raw(lat, lon, str(p, "name"), t, code))
         }
         for (i in 0 until legs.length()) {
             val leg = legs.optJSONObject(i) ?: continue
@@ -504,10 +748,18 @@ class WeatherExtension : KavExtension {
         val out = ArrayList<RoutePoint>()
         for (r in sorted) {
             val city = nearestCity(r.lat, r.lon)
+            val kavTown = (if (r.code > 0) bridge.stop(r.code)?.town else null) ?: bridge.townNear(r.lat, r.lon)
+            val town = bridge.town(kavTown, r.lat, r.lon)
             val last = out.lastOrNull()
-            val samePlace = last != null && (if (city != null) last.city?.lid == city.lid else last.city == null && last.stopName == (r.name ?: ""))
+            // One tile per town (else per IMS place) within 45 minutes: two stops in Bet Shean are one, Bet Shean and
+            // Tirat Zvi are two even though both are forecast from Bet Shean.
+            val samePlace = last != null && when {
+                town.isNotEmpty() || last.town.isNotEmpty() -> last.town == town
+                city != null -> last.city?.lid == city.lid
+                else -> last.city == null && last.stopName == (r.name ?: "")
+            }
             if (samePlace && r.t - last!!.time < SAME_PLACE_SEC) continue
-            out.add(RoutePoint(city, r.name ?: "", r.t, r.lat, r.lon))
+            out.add(RoutePoint(city, r.name ?: "", r.t, r.lat, r.lon, town, r.own))
         }
         if (out.size <= MAX_POINTS) return out
         return (0 until MAX_POINTS).map { out[Math.round(it * (out.size - 1).toDouble() / (MAX_POINTS - 1)).toInt()] }
@@ -547,7 +799,8 @@ class WeatherExtension : KavExtension {
 
     /** The weather at a place and time, without a warning: the nearest hourly block within 2 hours, else that day's. */
     fun weatherFor(p: RoutePoint): Weather {
-        val city = p.city ?: return Weather(p, Weather.Status.NO_STATION, null)
+        // No place for it: none near, or (with no place list yet) IMS couldn't be reached to say.
+        val city = p.city ?: return Weather(p, if (placesKnown) Weather.Status.NO_STATION else Weather.Status.NETWORK, null)
         val f = forecast(city.lid) ?: return Weather(p, Weather.Status.NETWORK, city)
         val night = IMS.isNight(city.lat, city.lon, p.time)
         f.nearestHour(p.time, HOUR_WINDOW_SEC)?.let { (at, h) -> return fromHour(p, city, at, h, night, f.fetchedAt) }
@@ -725,6 +978,26 @@ class WeatherExtension : KavExtension {
     /** A place's name as riders see it: the IMS place, else the stop. */
     fun placeName(w: Weather): String = w.city?.name(hebrew) ?: w.point.stopName
 
+    /** A place's title: its town (from Kav's timetable), else the IMS place's name, else the stop's. */
+    fun townTitle(w: Weather): String = w.point.town.ifEmpty { placeName(w) }
+
+    /** The stop's name, for the detail page, when it's a real stop and says more than the title; else null. */
+    fun stopLine(w: Weather): String? =
+        w.point.stopName.takeIf { w.point.isStop && it.isNotEmpty() && Localities.key(it) != Localities.key(townTitle(w)) }
+
+    /** The IMS place the forecast is for, when the title is another town; null when it's the same place, or none. */
+    fun forecastPlace(w: Weather): String? {
+        val c = w.city ?: return null
+        val town = w.point.town.trim().takeIf { it.isNotEmpty() } ?: return null
+        val k = Localities.key(town)
+        if (k == Localities.key(c.nameEn) || k == Localities.key(c.nameHe)) return null
+        return c.name(hebrew).takeIf { it.isNotEmpty() }
+    }
+
+    /** "IMS forecast for Bet Shean" / "תחזית השירות המטאורולוגי לבית שאן", for a tile. */
+    fun forecastForText(place: String): String =
+        t("IMS forecast for $place", "תחזית השירות המטאורולוגי " + (if (place.firstOrNull()?.let { it in 'א'..'ת' } == true) "ל$place" else "ל־$place"))
+
     /** Hebrew "in <place>": "בהרצליה", with a maqaf before a name that doesn't start with a Hebrew letter ("ב־3"). */
     fun inPlaceHe(place: String): String = if (place.firstOrNull()?.let { it in 'א'..'ת' } == true) "ב$place" else "ב־$place"
 
@@ -743,14 +1016,18 @@ class WeatherExtension : KavExtension {
         }
         val place = places[0]
         val what = top.first.what(hebrew)
-        val text = if (what != null) t("IMS warning in $place: $what", "אזהרת השירות המטאורולוגי ${inPlaceHe(place)}: $what")
-                   else t("IMS warning in $place", "אזהרת השירות המטאורולוגי ${inPlaceHe(place)}")
+        val name = warningName(top.first)
+        val text = if (what != null) t("$name in $place: $what", "$name ${inPlaceHe(place)}: $what")
+                   else t("$name in $place", "$name ${inPlaceHe(place)}")
         return Pair(text, top.first)
     }
 
     /** A warning in one short line, for a stop's row and a tile: "IMS warning: strong winds". */
-    fun warningShort(w: IMS.Warning): String =
-        w.what(hebrew)?.let { t("IMS warning: $it", "אזהרת השירות המטאורולוגי: $it") } ?: t("IMS warning", "אזהרת השירות המטאורולוגי")
+    fun warningShort(w: IMS.Warning): String = warningName(w).let { name -> w.what(hebrew)?.let { "$name: $it" } ?: name }
+
+    /** What IMS calls it: a warning, or an early warning (given a day or more ahead). */
+    private fun warningName(w: IMS.Warning): String =
+        if (w.early) t("IMS early warning", "התראה מוקדמת של השירות המטאורולוגי") else t("IMS warning", "אזהרת השירות המטאורולוגי")
 
     /**
      * The leave-later hint: when it rains at a place the rider is outside within the next 3 hours, the first later
@@ -843,7 +1120,8 @@ class WeatherExtension : KavExtension {
      * with "Follow your trips" allowed, the trip under way: drawn as it starts or Kav plans a new route, drawn again each
      * time navigation opens (after the rider looked at another trip's page), and taken off when the trip ends.
      * Kav 5.2 draws extensions' shapes on the trip page's map and Live only, not on navigation's map (ui/Navigate.kt,
-     * NavigateMap: its TileMap has no extOn); this is ready for when navigation's map shows them too. On a thread of Kav's.
+     * NavigateMap: its TileMap has no extOn; a change to Kav for it has been sent); this is ready for when navigation's
+     * map shows them too. On a thread of Kav's.
      */
     private fun tripEvent(event: String) {
         val e = try { JSONObject(event) } catch (ex: Exception) { return }

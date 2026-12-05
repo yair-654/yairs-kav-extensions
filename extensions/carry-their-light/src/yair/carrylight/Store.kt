@@ -12,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * on today's rides, the widget's hero and the notification that is due.
  *
  * A "spot" is a long ride or wait of a trip that gets a hero (Journey). Its key stays the same for the day, also when
- * Kav plans the rest of the trip again.
+ * Kav plans the rest of the trip again. A spot that showed a hero keeps that hero for the trip (locked).
  */
 internal class Store(context: Context) {
     private val dir = File(context.noBackupFilesDir, "carry-their-light").apply { mkdirs() }
@@ -39,17 +39,23 @@ internal class Store(context: Context) {
     private val shown = HashSet<String>()
     // The heroes the rider met, newest first.
     private val met = ArrayList<Met>()
-    // Today's spots: closed with ✕, opened, and seen on a card while on them.
+    // Today's spots: closed with ✕, opened, seen on a card while on them, when the trip reached a wait, and the hero
+    // each spot showed.
     private var day = ""
     private val dismissed = HashSet<String>()
     private val opened = HashSet<String>()
     private val seen = HashSet<String>()
     private val reached = HashMap<String, Long>()
-    // The one-time hint about Follow your trips, and the widget's hero of the day.
-    private var hinted = false
+    private val locked = HashMap<String, String>()
+    // When the hint about Follow your trips last showed, and the widget's hero of the day (chosen at widgetAt).
+    private var hintedAt = 0L
     private var widgetDay = ""
+    private var widgetAt = 0L
     private var widgetHero: Sticker? = null
     private var due: Due? = null
+
+    /** A trip is under way: the day doesn't turn over (at midnight) until it ends. */
+    @Volatile var onTrip = false
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
@@ -72,10 +78,12 @@ internal class Store(context: Context) {
             j.optJSONArray("opened")?.strings()?.let { opened += it }
             j.optJSONArray("seen")?.strings()?.let { seen += it }
             j.optJSONObject("reached")?.let { r -> for (k in r.keys()) reached[k] = r.optLong(k) }
+            j.optJSONObject("locked")?.let { l -> for (k in l.keys()) l.str(k)?.let { locked[k] = it } }
         }
         read(stateFile) { j ->
-            hinted = j.optBoolean("hinted")
+            hintedAt = j.optLong("hintedAt")
             widgetDay = j.optString("widgetDay")
+            widgetAt = j.optLong("widgetAt")
             widgetHero = j.optJSONObject("widgetHero")?.let(::Sticker)?.takeIf { it.ok }
         }
         read(notifyFile) { j -> j.str("spot")?.let { due = Due(it, j.optLong("at"), j.optBoolean("posted")) } }
@@ -180,31 +188,38 @@ internal class Store(context: Context) {
     @Synchronized fun markSeen(spot: String) { roll(); if (seen.add(spot)) saveDay() }
     @Synchronized fun wasSeen(spot: String): Boolean { roll(); return spot in seen }
 
-    /** A new day: yesterday's spots are forgotten. */
+    /** A spot showed this hero: it keeps them for the trip. */
+    @Synchronized fun lock(spot: String, hero: String) { roll(); if (locked.put(spot, hero) != hero) saveDay() }
+    @Synchronized fun locked(): Map<String, String> { roll(); return HashMap(locked) }
+
+    /** A new day: yesterday's spots are forgotten, once no trip is under way (a trip past midnight keeps them). */
     private fun roll() {
         val today = Site.today()
-        if (day == today) return
+        if (day == today || (onTrip && day.isNotEmpty())) return
         day = today
         dismissed.clear()
         opened.clear()
         seen.clear()
         reached.clear()
+        locked.clear()
         saveDay()
     }
 
     // -- The hint, the widget's hero and the notification -------------------------------------------------------------
 
-    @Synchronized fun hinted() = hinted
-    @Synchronized fun setHinted() { if (!hinted) { hinted = true; saveState() } }
+    /** The hint about Follow your trips: once, then again a week after it last showed. */
+    @Synchronized fun hintDue() = System.currentTimeMillis() - hintedAt > HINT_AGAIN_MS
+    @Synchronized fun setHinted() { hintedAt = System.currentTimeMillis(); saveState() }
 
-    /** Today's widget hero, unless the rider met them since. */
+    /** Today's widget hero, unless the rider opened them since (one met long ago may be met again). */
     @Synchronized fun widgetHero(): Sticker? =
-        widgetHero?.takeIf { widgetDay == Site.today() && met.none { m -> m.id == it.id } }
+        widgetHero?.takeIf { widgetDay == Site.today() && met.none { m -> m.id == it.id && m.at > widgetAt } }
 
     fun setWidgetHero(s: Sticker) {
         synchronized(this) {
             widgetHero = s
             widgetDay = Site.today()
+            widgetAt = System.currentTimeMillis()
             saveState()
         }
         changed()
@@ -222,9 +237,13 @@ internal class Store(context: Context) {
     private fun saveMet() = write(metFile, JSONObject().put("met", JSONArray(met.map { it.toJson() })))
     private fun saveDay() = write(dayFile, JSONObject().put("day", day).put("dismissed", JSONArray(dismissed.toList()))
         .put("opened", JSONArray(opened.toList())).put("seen", JSONArray(seen.toList()))
-        .put("reached", JSONObject(reached.mapValues { it.value })))
-    private fun saveState() = write(stateFile, JSONObject().put("hinted", hinted).put("widgetDay", widgetDay)
-        .put("widgetHero", widgetHero?.json ?: JSONObject.NULL))
+        .put("reached", JSONObject(reached.mapValues { it.value })).put("locked", JSONObject(locked.mapValues { it.value })))
+    private fun saveState() = write(stateFile, JSONObject().put("hintedAt", hintedAt).put("widgetDay", widgetDay)
+        .put("widgetAt", widgetAt).put("widgetHero", widgetHero?.json ?: JSONObject.NULL))
+
+    private companion object {
+        const val HINT_AGAIN_MS = 7 * 24 * 60 * 60 * 1000L
+    }
 
     /** Written whole or not at all. */
     private fun write(file: File, json: JSONObject) {

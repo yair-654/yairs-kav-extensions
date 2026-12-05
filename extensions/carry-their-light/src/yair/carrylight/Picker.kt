@@ -11,7 +11,13 @@ import java.util.concurrent.Executors
  * swapped for another. When every hero was met, it starts over with
  * those met longest ago. If stickers.org.il can't be reached, nothing shows at all, never an error.
  */
-internal class Picker(private val kav: Kav, private val store: Store, private val lang: Lang) {
+internal class Picker(
+    private val kav: Kav,
+    private val store: Store,
+    private val lang: Lang,
+    /** The heroes the trip under way shows or will show: never taken for Read about a hero. */
+    private val tripHeroes: () -> Set<String>,
+) {
     private companion object {
         const val RETRY_MS = 3 * 60_000L
         const val MAX_READY = 10
@@ -54,14 +60,18 @@ internal class Picker(private val kav: Kav, private val store: Store, private va
         }
     }
 
-    /** A hero to read about now, told on the main thread: one by id (the widget's), else the first waiting; null when
-     *  the site can't be reached. */
+    /** A hero to read about now, told on the main thread: one by id (the widget's), else the first waiting that the
+     *  trip under way doesn't show, else a new one; null when the site can't be reached. */
     fun now(id: String?, done: (Sticker?) -> Unit) {
         worker.execute {
             val s = try {
                 when {
                     id != null && Site.validId(id) -> store.queued(id) ?: store.widgetHero()?.takeIf { it.id == id } ?: Site.sticker(id, lang.story).takeIf { it.ok }
-                    else -> store.queue().firstOrNull() ?: run { prepare(); store.queue().firstOrNull() }
+                    else -> {
+                        val busy = tripHeroes()
+                        store.queue().firstOrNull { it.id !in busy }
+                            ?: next(lang.story, store.queue().mapTo(HashSet()) { it.id }, fellToday?.third.orEmpty())
+                    }
                 }
             } catch (e: Throwable) {
                 kav.log("Couldn't load a hero now: ${e.javaClass.simpleName}")

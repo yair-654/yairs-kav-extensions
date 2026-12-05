@@ -28,21 +28,37 @@ internal class Texts(private val he: Boolean) {
     val noConnection get() = t("No connection. Try again in a moment.", "אין חיבור. נסו שוב בעוד רגע.")
     val tryAgain get() = t("Try again", "ניסיון חוזר")
 
-    // About Drishat Shalom
+    // Under the settings, and Drishat Shalom's sheet
     val credit get() = t(
         "Every hero here comes from Drishat Shalom (stickers.org.il), a project of HILMA and Yad Labanim. Their stories open on Drishat Shalom's own site, right inside Kav.",
         "כל גיבור כאן מגיע מדרישת שלום (stickers.org.il), מיזם של הילמ״ה ויד לבנים. הסיפורים נפתחים באתר של דרישת שלום עצמו, ישר בתוך Kav."
     )
-    val sawSticker get() = t(
-        "Saw a sticker on your way? Add it to Drishat Shalom, so others can meet this hero too. It opens in your browser.",
-        "ראיתם מדבקה בדרך? הוסיפו אותה לדרישת שלום, כדי שגם אחרים יכירו את הגיבור. האתר נפתח בדפדפן."
+    val sawSticker get() = t("Saw a sticker on your way?", "ראיתם מדבקה בדרך?")
+    val addStickerText get() = t(
+        "Add it to Drishat Shalom, so others can meet this hero too. It opens in your browser.",
+        "הוסיפו אותה לדרישת שלום, כדי שגם אחרים יכירו את הגיבור. האתר נפתח בדפדפן."
     )
     val addSticker get() = t("Add a sticker", "הוספת מדבקה")
     val visitSite get() = t("Visit Drishat Shalom", "לאתר של דרישת שלום")
     val whereTitle get() = t("Where you'll see them", "איפה פוגשים אותם")
-    val whereText get() = t(
-        "On a bus, train or light rail ride at least as long as you chose. Only the time on board counts. The hero's card shows in navigation and on Home while you're on that ride, until you open it or tap ✕.",
-        "בנסיעה באוטובוס, ברכבת או ברכבת הקלה שאורכה לפחות מה שבחרתם. נספר רק הזמן על הרכב. הכרטיס של הגיבור מופיע בניווט ובמסך הבית בזמן הנסיעה הזו, עד שפותחים אותו או לוחצים על ✕."
+    /** Where you'll see them: each point in its own card. */
+    val wherePoints get() = listOf(
+        t(
+            "A hero shows on a bus, train or light rail ride that lasts at least as long as \"Rides of at least\".",
+            "גיבור מופיע בנסיעה באוטובוס, ברכבת או ברכבת הקלה שאורכה לפחות הזמן שבחרתם ב\"נסיעות של לפחות\"."
+        ),
+        t(
+            "Heroes per trip: with \"One\", you get one hero, on the trip's longest ride. With \"On every long ride\", each long ride gets its own hero.",
+            "גיבורים בכל מסלול: ב\"אחד\" מקבלים גיבור אחד, בנסיעה הארוכה ביותר במסלול. ב\"אחד בכל נסיעה ארוכה\" כל נסיעה ארוכה מקבלת גיבור משלה."
+        ),
+        t(
+            "With \"Also on long waits\" on, a long wait at a stop counts like a ride.",
+            "כש\"גם בהמתנות ארוכות\" מופעל, המתנה ארוכה בתחנה נחשבת כמו נסיעה."
+        ),
+        t(
+            "If the notification is on, it comes 2 minutes after the ride or wait starts, unless you've already seen the card.",
+            "אם ההתראה מופעלת, היא מגיעה 2 דקות אחרי תחילת הנסיעה או ההמתנה, אלא אם כבר ראיתם את הכרטיס."
+        ),
     )
     val memorialTitle get() = t("Yom HaZikaron", "יום הזיכרון")
     val memorialText get() = t(
@@ -51,6 +67,7 @@ internal class Texts(private val he: Boolean) {
     )
 
     // Heroes you met
+    val readHero get() = t("Read about a hero", "קריאה על גיבור")
     val search get() = t("Search by name", "חיפוש לפי שם")
     val savedHeroes get() = t("Saved", "שמורים")
     val everyone get() = t("All the heroes you met", "כל הגיבורים שהכרתם")

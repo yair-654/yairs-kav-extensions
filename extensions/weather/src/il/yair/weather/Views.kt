@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import il.yair.weather.IMS.Kind
 import il.yair.weather.IMS.Level
@@ -244,39 +245,77 @@ fun drawIcon(name: String, sizePx: Int, dark: Boolean): Bitmap {
 
 /**
  * The line under each search result: one line for the trip's weather ("Rain expected on this trip · 14–18°, 40%
- * chance of rain") and, when IMS warns about a place on it, one more line for the warning. Nothing at all when there's
- * nothing to say; why goes to the log, so an empty line can be traced.
+ * chance of rain") and, when IMS warns about a place on it, one more line for the warning. When IMS can't be reached
+ * for any of the trip's places, it says so, and fills in by itself once IMS can be reached. Otherwise nothing at all
+ * when there's nothing to say; why goes to the log, so an empty line can be traced.
  */
 class ResultsLine(private val ext: WeatherExtension, private val c: Context, private val trip: JSONObject) {
 
     fun view(): View {
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        // What this route's line said a moment ago (Kav makes the line again whenever its live times change), at once.
+        ext.lineMemory.get(trip)?.let { fill(box, it.verdict, it.warning) }
+        val life = Life()
+        box.tag = life
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                life.shown = true
+                life.gone = false
+                // Back on screen after its work was skipped: do it now.
+                if (life.skipped) { life.skipped = false; load(box) }
+            }
+            override fun onViewDetachedFromWindow(v: View) { life.gone = true }
+        })
+        load(box)
+        return box
+    }
+
+    /** Whether the line has been on screen, has left it, and skipped its work because it had. Main thread writes. */
+    class Life { @Volatile var shown = false; @Volatile var gone = false; @Volatile var skipped = false }
+
+    fun load(box: LinearLayout) {
+        val life = box.tag as? Life
         ext.cardPool.execute {
+            // A line that was on screen and has left it (Kav made a new one, or it was scrolled away) waits until it's back.
+            if (life != null && life.shown && life.gone) {
+                life.skipped = true
+                // It may have come back while this was deciding.
+                ext.main.post { if (box.isAttachedToWindow && life.skipped) { life.skipped = false; load(box) } }
+                return@execute
+            }
             try {
                 val items = ext.tripWeather(trip)
-                val verdict = ext.verdict(items)
+                val offline = items.any { it.status == Weather.Status.NETWORK }
+                val noConnection = offline && items.none { it.status == Weather.Status.OK }
+                val verdict = if (noConnection) ext.t("No connection to IMS", "אין חיבור לשירות המטאורולוגי") else ext.verdict(items)
                 val warning = ext.warningLine(items)
                 if (verdict.isEmpty() && warning == null) {
-                    val why = when {
+                    ext.logEmptyLine(when {
                         items.isEmpty() -> "no places with coordinates on this route"
-                        items.none { it.status == Weather.Status.OK } -> "no forecast: " + items.joinToString { it.status.name }
+                        items.none { it.status == Weather.Status.OK } ->
+                            "no forecast: " + items.map { it.status.name }.distinct().sorted().joinToString()
                         else -> "every condition on this trip is switched off, and so are its temperatures"
-                    }
-                    ext.kav.log("results line empty: $why")
+                    })
                 }
+                if (!offline) ext.lineMemory.put(trip, verdict, warning)
                 ext.main.post {
                     try { fill(box, verdict, warning) } catch (e: Exception) { ext.kav.log("results line view: $e") }
                 }
+                // Built from the extension and the trip alone, never this line's view or screen, so waiting can't keep them.
+                val e = ext
+                val tr = trip
+                if (offline) e.retryWhenBack(box) { v -> ResultsLine(e, v.context, tr).load(v as LinearLayout) }
+                else e.doneWaiting(box)
             } catch (e: Exception) {
                 ext.kav.log("results line: $e")
             }
         }
-        return box
     }
 
     private fun fill(box: LinearLayout, verdict: String, warning: Pair<String, IMS.Warning>?) {
         val ui = ext.kav.ui()
         box.removeAllViews()
+        ext.direct(box)
         if (verdict.isNotEmpty()) {
             box.addView(TextView(c).apply {
                 text = verdict
@@ -292,6 +331,17 @@ class ResultsLine(private val ext: WeatherExtension, private val c: Context, pri
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             })
         }
+        repaint(box)
+    }
+
+    /**
+     * Kav makes room for a line filled after it's shown, but doesn't always paint it until the screen scrolls (seen on
+     * Dec 5, 2026): ask for it to be painted now, and again once the card's growing animation has run.
+     */
+    private fun repaint(box: View) {
+        fun now() { box.requestLayout(); box.invalidate(); (box.parent as? View)?.invalidate() }
+        now()
+        box.postDelayed({ now() }, 400)
     }
 }
 
@@ -308,6 +358,7 @@ class TripCard(private val ext: WeatherExtension, private val c: Context, privat
     fun view(): View {
         val ui = ext.kav.ui()
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        ext.direct(box)
         box.addView(TextView(c).apply {
             text = t("Weather along the route", "מזג האוויר לאורך המסלול")
             setTextColor(ui.color("text")); textSize = ui.textSize("headline"); typeface = Typeface.DEFAULT_BOLD
@@ -315,20 +366,35 @@ class TripCard(private val ext: WeatherExtension, private val c: Context, privat
         val body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         box.addView(body)
         body.addView(note(t("Loading the IMS forecast…", "טוען את תחזית השירות המטאורולוגי…")))
+        load(body, true)
+        return ui.card(c, box)
+    }
+
+    /**
+     * Fills the card, and puts its places on the trip map. Loaded again when IMS comes back after being unreachable;
+     * then the map is only redrawn while this card is on screen, so a trip page left behind doesn't take the map over.
+     */
+    fun load(body: LinearLayout, first: Boolean) {
         ext.cardPool.execute {
             try {
                 val items = ext.tripWeather(trip)
                 val hint = ext.easeHint(items)
                 ext.main.post {
-                    try { body.removeAllViews(); fill(body, items, hint); ext.showOnMap(items) }
-                    catch (e: Exception) { ext.kav.log("trip card view: $e") }
+                    try {
+                        body.removeAllViews(); fill(body, items, hint)
+                        if (first || body.isAttachedToWindow) ext.showOnMap(items)
+                    } catch (e: Exception) { ext.kav.log("trip card view: $e") }
                 }
+                // Built from the extension and the trip alone, never this card's view or screen, so waiting can't keep them.
+                val e = ext
+                val tr = trip
+                if (items.any { it.status == Weather.Status.NETWORK }) e.retryWhenBack(body) { v -> TripCard(e, v.context, tr).load(v as LinearLayout, false) }
+                else e.doneWaiting(body)
             } catch (e: Exception) {
                 ext.kav.log("trip card: $e")
                 ext.main.post { body.removeAllViews(); body.addView(note(t("Couldn't load the forecast", "לא ניתן לטעון את התחזית"))) }
             }
         }
-        return ui.card(c, box)
     }
 
     private fun note(s: String): TextView = TextView(c).apply {
@@ -345,8 +411,8 @@ class TripCard(private val ext: WeatherExtension, private val c: Context, privat
             return
         }
         if (items.all { it.status == Weather.Status.NETWORK }) {
-            body.addView(note(t("Can't reach IMS (ims.gov.il) from this phone right now, so there's no forecast. It will be tried again in a few minutes.",
-                "אין כרגע חיבור לשירות המטאורולוגי (ims.gov.il) מהטלפון הזה, ולכן אין תחזית. החיבור ינוסה שוב בעוד כמה דקות.")))
+            body.addView(note(t("Can't reach IMS from this phone right now, so there's no forecast. If you're using a VPN, IMS may be blocking it. It will be tried again as soon as the connection changes.",
+                "אין כרגע חיבור לשירות המטאורולוגי, ולכן אין תחזית. אם מופעל אצלכם VPN, ייתכן שהשירות המטאורולוגי חוסם אותו. ננסה להתחבר שוב ברגע שהחיבור בטלפון ישתנה.")))
             return
         }
         if (hint != null) {
@@ -389,9 +455,10 @@ class TripCard(private val ext: WeatherExtension, private val c: Context, privat
             }
         }
         card.addView(TextView(c).apply {
-            text = ext.placeName(w)
+            text = ext.townTitle(w)
             setTextColor(ui.color("text")); textSize = ui.textSize("subhead"); typeface = Typeface.DEFAULT_BOLD
         })
+        ext.forecastPlace(w)?.let { card.addView(caption(ext.forecastForText(it))) }
 
         if (w.status != Weather.Status.OK) {
             card.addView(caption(when (w.status) {
@@ -489,6 +556,15 @@ fun WeatherExtension.drawMarkers(items: List<Weather>) {
     }
 }
 
+/**
+ * Lays a view out right to left in Hebrew and left to right in English, whatever its window says: Kav's sheets open in
+ * a window of their own that lays out left to right even in Hebrew (seen on Dec 5, 2026), which put the icon and the
+ * rows on the wrong side.
+ */
+fun WeatherExtension.direct(v: View) {
+    v.layoutDirection = if (hebrew) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+}
+
 /** dp to px, for Kav's sizes. */
 fun WeatherExtension.pxOf(dp: Float): Int = (dp * kav.context().resources.displayMetrics.density).toInt()
 
@@ -511,18 +587,42 @@ class StopRow(private val ext: WeatherExtension, private val c: Context, private
         val content = TapRow(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val card = ui.card(c, content)
         val side = ext.pxOf(ui.dp("gap4") - ui.dp("gap1"))
-        val frame = FrameLayout(c).apply { setPadding(side, 0, side, 0); visibility = View.GONE; addView(card) }
+        val frame = FrameLayout(c).apply { setPadding(side, 0, side, 0); visibility = View.GONE; addView(card); tag = Pair(card, content) }
+        ext.direct(frame)
         val ref = about.optString("stop")
         if (!ref.startsWith("il.mot/gtfs/stop/")) return frame
         val code = ref.substringAfterLast('/').toIntOrNull() ?: return frame
         val stopName = about.optString("name").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+        load(frame, card, content, code, stopName)
+        return frame
+    }
+
+    /**
+     * Fills the card, or leaves it hidden. While IMS can't be reached it stays hidden and fills in by itself once IMS
+     * can be reached.
+     */
+    private fun load(frame: View, card: View, content: TapRow, code: Int, stopName: String) {
+        // Built from the extension and the stop alone, never this card's views or screen, so waiting can't keep them.
+        val e = ext
+        val ab = about
+        fun waitForIms() = e.retryWhenBack(frame) { v ->
+            val parts = v.tag as Pair<*, *>
+            StopRow(e, v.context, ab).load(v, parts.first as View, parts.second as TapRow, code, stopName)
+        }
         ext.cardPool.execute {
             try {
-                val pt = ext.bridge.stopPoint(code) ?: return@execute
-                val city = ext.nearestCity(pt.first, pt.second) ?: return@execute
+                val st = ext.bridge.stop(code) ?: return@execute
+                val pt = Pair(st.lat, st.lon)
+                val city = ext.nearestCity(pt.first, pt.second)
+                if (city == null) {
+                    if (!ext.placesKnown) { waitForIms(); ext.main.post { offline(frame, card, content) } }
+                    return@execute
+                }
                 val now = System.currentTimeMillis() / 1000
-                val point = WeatherExtension.RoutePoint(city, stopName, now, pt.first, pt.second)
+                val point = WeatherExtension.RoutePoint(city, stopName, now, pt.first, pt.second, ext.bridge.town(st.town, st.lat, st.lon))
                 val w = ext.withWarning(ext.weatherFor(point))
+                if (w.status == Weather.Status.NETWORK) waitForIms() else ext.doneWaiting(frame)
+                if (w.status == Weather.Status.NETWORK && w.warning == null) { ext.main.post { offline(frame, card, content) }; return@execute }
                 if (w.status != Weather.Status.OK && w.warning == null) return@execute
                 val rain = nextRain(city, now)
                 ext.main.post {
@@ -532,7 +632,6 @@ class StopRow(private val ext: WeatherExtension, private val c: Context, private
                 ext.kav.log("stop row: $e")
             }
         }
-        return frame
     }
 
     /** The first hour within 6 hours whose rain chance reaches the rider's threshold: (time, chance), or null. */
@@ -547,8 +646,27 @@ class StopRow(private val ext: WeatherExtension, private val c: Context, private
         return null
     }
 
+    /** IMS can't be reached: says so, and why it may be, in Kav's regular colors; filled in by itself once it can. */
+    private fun offline(frame: View, card: View, row: TapRow) {
+        val ui = ext.kav.ui()
+        row.removeAllViews()
+        for (v in listOf(card, row)) { v.setOnClickListener(null); v.isClickable = false }
+        val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(c).apply {
+            text = t("No connection to IMS", "אין חיבור לשירות המטאורולוגי")
+            setTextColor(ui.color("text")); textSize = ui.textSize("subhead")
+        })
+        texts.addView(TextView(c).apply {
+            text = t("If you're using a VPN, IMS may be blocking it.", "אם מופעל אצלכם VPN, ייתכן שהשירות המטאורולוגי חוסם אותו.")
+            setTextColor(ui.color("textSecondary")); textSize = ui.textSize("caption")
+        })
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        frame.visibility = View.VISIBLE
+    }
+
     private fun fill(frame: View, card: View, row: TapRow, w: Weather, rain: Pair<Long, Int>?) {
         val ui = ext.kav.ui()
+        row.removeAllViews()
         if (w.status == Weather.Status.OK) {
             row.addView(ImageView(c).apply {
                 setImageBitmap(ext.icon(w, ext.pxOf(26f)))
@@ -602,11 +720,17 @@ class Detail(private val ext: WeatherExtension) {
     fun show(w: Weather, c: Context) {
         val ui = ext.kav.ui()
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        val place = ext.placeName(w)
+        val place = ext.townTitle(w)
 
-        if (w.point.stopName.isNotEmpty() && w.point.stopName != place) {
+        ext.stopLine(w)?.let { stop ->
             box.addView(TextView(c).apply {
-                text = t("Stop: ", "תחנה: ") + w.point.stopName
+                text = t("Stop: ", "תחנה: ") + stop
+                setTextColor(ui.color("textSecondary")); textSize = ui.textSize("caption")
+            })
+        }
+        ext.forecastPlace(w)?.let { city ->
+            box.addView(TextView(c).apply {
+                text = t("IMS forecast for: ", "תחזית השירות המטאורולוגי ל: ") + city
                 setTextColor(ui.color("textSecondary")); textSize = ui.textSize("caption")
             })
         }
@@ -648,7 +772,10 @@ class Detail(private val ext: WeatherExtension) {
         }
         if (w.status == Weather.Status.OK) for (r in rows(w, c)) box.addView(r)
         box.setPadding(ext.pxOf(4f), ext.pxOf(4f), ext.pxOf(4f), ext.pxOf(ui.dp("gap4")))
-        ui.sheet(c, place, box)
+        // Kav's sheet is as tall as its content up to the screen; a longer one (a long IMS warning) scrolls inside it.
+        val scroll = ScrollView(c).apply { addView(box) }
+        ext.direct(scroll)
+        ui.sheet(c, place, scroll)
     }
 
     private fun rows(w: Weather, c: Context): List<View> {

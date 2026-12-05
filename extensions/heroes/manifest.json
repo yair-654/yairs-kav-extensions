@@ -3,12 +3,12 @@
   "name": "heroes",
   "displayName": "Soldiers",
   "displayNameHe": "חיילים",
-  "version": "2.0",
-  "release": 9,
+  "version": "2.1",
+  "release": 10,
   "minKav": 48,
   "api": 5,
-  "description": "Pay with Zuzu, show your choger or Tzav 8 at train security, and get stay-awake reminders on your trips.",
-  "descriptionHe": "תשלום בזוזו, הצגת החוגר או הצו 8 בבידוק ברכבת, ותזכורות להישאר ער בנסיעות.",
+  "description": "Pay with Zuzu, show your choger or Tzav 8 at train and central stations, and get stay-awake reminders on your rides.",
+  "descriptionHe": "תשלום בזוזו, הצגת החוגר או הצו 8 בתחנות רכבת ובתחנות מרכזיות, ותזכורות להישאר ער בנסיעות.",
   "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
   "icon": "icon.png",
   "native": {
@@ -20,67 +20,218 @@
     "settings"
   ],
   "contributions": [
-    { "id": "card", "capability": "slot.home" },
-    { "id": "zuzu-pay", "capability": "action.pay" },
-    { "id": "trip-end", "capability": "action.trip.end" },
-    { "id": "trip-plan", "capability": "action.nav.plan" },
-    { "id": "banner", "capability": "part.results.time.shift" },
-    { "id": "stay-awake-button", "capability": "part.nav.ride.details" },
-    { "id": "document-button", "capability": "part.screen.overlay" },
-    { "id": "follow", "capability": "trips.follow" },
-    { "id": "widget", "capability": "widget.provide" },
-    { "id": "screens", "capability": "page.provide" }
+    {
+      "id": "card",
+      "capability": "slot.home"
+    },
+    {
+      "id": "zuzu-pay",
+      "capability": "action.pay"
+    },
+    {
+      "id": "trip-end",
+      "capability": "action.trip.end"
+    },
+    {
+      "id": "trip-plan",
+      "capability": "action.nav.plan"
+    },
+    {
+      "id": "banner",
+      "capability": "part.results.time.shift"
+    },
+    {
+      "id": "document-button",
+      "capability": "part.screen.overlay"
+    },
+    {
+      "id": "button-place",
+      "capability": "screen.capture"
+    },
+    {
+      "id": "follow",
+      "capability": "trips.follow"
+    },
+    {
+      "id": "widget",
+      "capability": "widget.provide"
+    },
+    {
+      "id": "screens",
+      "capability": "page.provide"
+    }
   ],
   "pages": [
-    { "id": "document", "title": { "en": "Choger / Tzav 8", "he": "חוגר / צו 8" }, "entry": false },
-    { "id": "zuzu", "title": { "en": "Zuzu", "he": "זוזו" }, "entry": false }
+    {
+      "id": "document",
+      "title": {
+        "en": "Choger / Tzav 8",
+        "he": "חוגר / צו 8"
+      },
+      "entry": false
+    },
+    {
+      "id": "zuzu",
+      "title": {
+        "en": "Zuzu",
+        "he": "זוזו"
+      },
+      "entry": false
+    }
   ],
   "widgets": [
     {
       "id": "soldiers",
       "size": "small",
-      "title": { "en": "Soldiers", "he": "חיילים" },
-      "description": { "en": "Your choger or Tzav 8, and Zuzu, in one tap", "he": "החוגר או הצו 8, וזוזו, בנגיעה אחת" }
+      "title": {
+        "en": "Soldiers widget",
+        "he": "ווידג׳ט חיילים"
+      },
+      "description": {
+        "en": "Your choger or Tzav 8 in one tap, on your phone's home screen",
+        "he": "החוגר או הצו 8 בנגיעה אחת, במסך הבית של הטלפון"
+      }
     }
   ],
   "settings": [
     {
-      "key": "zuzu", "type": "toggle", "default": false,
-      "label": { "en": "Pay with Zuzu", "he": "תשלום בזוזו" }
+      "key": "zuzu",
+      "type": "toggle",
+      "default": false,
+      "label": {
+        "en": "Pay with Zuzu",
+        "he": "תשלום בזוזו"
+      }
     },
     {
-      "key": "doc", "type": "choice", "default": "choger",
-      "label": { "en": "Your document", "he": "המסמך שלכם" },
+      "key": "doc",
+      "type": "choice",
+      "default": "choger",
+      "label": {
+        "en": "Choger or Tzav 8",
+        "he": "חוגר או צו 8"
+      },
       "options": [
-        { "value": "choger", "label": { "en": "Choger", "he": "חוגר" } },
-        { "value": "tzav8", "label": { "en": "Tzav 8", "he": "צו 8" } }
+        {
+          "value": "choger",
+          "label": {
+            "en": "Choger",
+            "he": "חוגר"
+          }
+        },
+        {
+          "value": "tzav8",
+          "label": {
+            "en": "Tzav 8",
+            "he": "צו 8"
+          }
+        }
       ]
     },
     {
-      "key": "doc-home", "type": "toggle", "default": true,
-      "label": { "en": "Document button on Home", "he": "כפתור המסמך במסך הבית" }
+      "key": "doc-home",
+      "type": "toggle",
+      "default": true,
+      "label": {
+        "en": "Choger or Tzav 8 on Home",
+        "he": "חוגר או צו 8 במסך הבית"
+      }
     },
     {
-      "key": "doc-trips", "type": "choice", "default": "stations",
-      "label": { "en": "Document button during trips", "he": "כפתור המסמך בנסיעות" },
+      "key": "doc-trips",
+      "type": "choice",
+      "default": "stations",
+      "label": {
+        "en": "Choger or Tzav 8 on trips",
+        "he": "חוגר או צו 8 בנסיעות"
+      },
       "options": [
-        { "value": "off", "label": { "en": "Off", "he": "כבוי" } },
-        { "value": "stations", "label": { "en": "At train stations", "he": "בתחנות רכבת" } },
-        { "value": "every", "label": { "en": "Every step", "he": "בכל שלב" } }
+        {
+          "value": "off",
+          "label": {
+            "en": "Off",
+            "he": "כבוי"
+          }
+        },
+        {
+          "value": "stations",
+          "label": {
+            "en": "At train and central stations",
+            "he": "בתחנות רכבת ובתחנות מרכזיות"
+          }
+        },
+        {
+          "value": "every",
+          "label": {
+            "en": "Every step",
+            "he": "בכל שלב"
+          }
+        }
       ]
     },
     {
-      "key": "stay-awake", "type": "toggle", "default": false,
-      "label": { "en": "Stay awake button on rides", "he": "כפתור \"להישאר ער\" בנסיעות" }
+      "key": "stay-awake-alert",
+      "type": "choice",
+      "default": "off",
+      "label": {
+        "en": "Stay awake on rides",
+        "he": "להישאר ער בנסיעה"
+      },
+      "options": [
+        {
+          "value": "off",
+          "label": {
+            "en": "Off",
+            "he": "כבוי"
+          }
+        },
+        {
+          "value": "vibrate",
+          "label": {
+            "en": "Vibrate nonstop",
+            "he": "רטט בלי הפסקה"
+          }
+        },
+        {
+          "value": "ring",
+          "label": {
+            "en": "Ring",
+            "he": "צלצול"
+          }
+        },
+        {
+          "value": "both",
+          "label": {
+            "en": "Ring and vibrate",
+            "he": "צלצול ורטט"
+          }
+        }
+      ]
     },
     {
-      "key": "interval", "type": "number", "min": 1, "max": 59, "step": 1, "default": 10,
-      "label": { "en": "Remind me every", "he": "תזכורת כל" },
-      "unit": { "en": "min", "he": "דק׳" }
+      "key": "interval",
+      "type": "number",
+      "min": 1,
+      "max": 59,
+      "step": 1,
+      "default": 5,
+      "label": {
+        "en": "Remind me every",
+        "he": "תזכורת כל"
+      },
+      "unit": {
+        "en": "min",
+        "he": "דק׳"
+      }
     },
     {
-      "key": "banner", "type": "toggle", "default": false,
-      "label": { "en": "Thank-you banner", "he": "באנר תודה" }
+      "key": "banner",
+      "type": "toggle",
+      "default": false,
+      "label": {
+        "en": "Thank-you banner",
+        "he": "באנר תודה"
+      }
     }
   ],
   "reasons": {
@@ -89,12 +240,16 @@
       "he": "תשלום פותח את זוזו רק כש\"תשלום בזוזו\" פועל. סיום נסיעה או פתיחת המסלול רק מעדכנים את התזכורות והכפתורים."
     },
     "parts": {
-      "en": "The Stay awake button in a ride's card, the document button over navigation's map, and the banner above results.",
-      "he": "כפתור \"להישאר ער\" בכרטיס הנסיעה, כפתור המסמך מעל המפה בניווט, והבאנר מעל התוצאות."
+      "en": "The Stay awake and choger or Tzav 8 buttons on the map, and the banner above results.",
+      "he": "כפתורי ״להישאר ער״ והחוגר או הצו 8 על המפה, והבאנר מעל התוצאות."
+    },
+    "screen.capture": {
+      "en": "Only where Kav's cards are, to place the buttons right above them. No picture is taken.",
+      "he": "רק איפה הכרטיסים של Kav, כדי למקם את הכפתורים בדיוק מעליהם. לא מצולמת שום תמונה."
     },
     "trips.follow": {
-      "en": "To know which step you're on for the document button, and to stop reminders when a trip ends.",
-      "he": "כדי לדעת באיזה שלב אתם בשביל כפתור המסמך, ולעצור את התזכורות כשהנסיעה נגמרת."
+      "en": "To know which step you're on, to show your choger or Tzav 8 button, and to stop reminders when a trip ends.",
+      "he": "כדי לדעת באיזה שלב אתם, כדי להציג את כפתור החוגר או הצו 8, ולעצור את התזכורות כשהנסיעה נגמרת."
     },
     "notifications": {
       "en": "Only the stay-awake reminders you turn on during a ride.",
@@ -109,12 +264,12 @@
       "he": "רק הבחירות שלכם בעמוד הזה, שמורות בטלפון."
     },
     "widget.provide": {
-      "en": "A home screen widget to show your choger or Tzav 8, and to open Zuzu.",
-      "he": "ווידג׳ט למסך הבית להצגת החוגר או הצו 8, ולפתיחת זוזו."
+      "en": "A widget for your phone's home screen: your choger or Tzav 8, and Zuzu.",
+      "he": "ווידג׳ט למסך הבית של הטלפון: החוגר או הצו 8, וזוזו."
     },
     "page.provide": {
-      "en": "The two screens the widget opens: your document, and Zuzu.",
-      "he": "שני המסכים שהווידג׳ט פותח: המסמך שלכם, וזוזו."
+      "en": "The widget's two screens: your choger or Tzav 8, and Zuzu.",
+      "he": "שני המסכים של הווידג׳ט: החוגר או הצו 8, וזוזו."
     }
   }
 }

@@ -20,7 +20,7 @@ class CarryTheirLight : KavExtension {
         val store = Store(app)
         val live = Live(kav, store)
         val lang = Lang(kav) { live.prefs }
-        val picker = Picker(kav, store, lang)
+        val picker = Picker(kav, store, lang, live::tripHeroes)
         val story = Story(kav, store, picker, lang)
         val cards = Cards(kav, store, picker, story, live, lang)
         val notifier = Notifier(app, kav, store, live, lang)
@@ -41,8 +41,7 @@ class CarryTheirLight : KavExtension {
         kav.part("screen.overlay", "after", Kav.Card { c, _ -> story.overlay(c) })
         kav.screen("met") { c, _ -> pages.met(c) }
         kav.screen("read") { c, args -> pages.read(c, args) }
-        kav.screen("sticker") { c, _ -> pages.addSticker(c) }
-        kav.screen("about") { c, _ -> pages.about(c) }
+        kav.settingsScreen { c, _ -> pages.settings(c) }
         kav.widget(WIDGET, HeroWidget(store, picker, lang))
 
         kav.onAlarm { id -> if (id == Notifier.ALARM) notifier.check() }

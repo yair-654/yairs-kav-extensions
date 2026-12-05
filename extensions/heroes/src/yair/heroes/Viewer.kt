@@ -58,7 +58,7 @@ internal object Viewer {
         })
 
         dialog.setContentView(root)
-        dialog.window?.let { brighten(it) }
+        dialog.window?.let { brighten(it) } // the dialog's own window: it goes with the dialog
 
         var bitmap: Bitmap? = null
         var open = true
@@ -80,16 +80,24 @@ internal object Viewer {
         }
     }
 
+    /** What a window was before [brighten], to give it back exactly. */
+    class Before(val brightness: Float, val keptOn: Boolean)
+
     /** Full brightness and the screen kept on, for as long as the window shows the photo. */
-    fun brighten(window: Window) {
+    fun brighten(window: Window): Before {
+        val before = Before(
+            window.attributes.screenBrightness,
+            window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0,
+        )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL }
+        return before
     }
 
-    /** The window back to the phone's own brightness, and the screen free to turn off. */
-    fun restore(window: Window) {
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+    /** The window back to what it was before: Soldiers never leaves Kav's screen brighter or dimmer than it found it. */
+    fun restore(window: Window, before: Before) {
+        if (!before.keptOn) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.apply { screenBrightness = before.brightness }
     }
 
     /** The photo at no more than about maxSide pixels on its long side. From any thread. */

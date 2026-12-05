@@ -45,14 +45,32 @@ internal object Look {
         }
     }
 
-    /** One of Kav's explanations under its settings: small secondary text, inset like Kav's rows. */
-    fun explain(c: Context, ui: KavUi, words: String) = TextView(c).apply {
-        text = words
-        setTextColor(ui.color("textSecondary"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, ui.textSize("subhead"))
+    /**
+     * "How it works", under the settings: Kav's section header, then one of Kav's cards with each point on its own,
+     * a thin line of Kav's between them.
+     */
+    fun howItWorks(c: Context, ui: KavUi, header: String, points: List<String>): View {
         val density = c.resources.displayMetrics.density
-        val side = (ui.dp("gap4") * density).toInt()
-        setPaddingRelative(side, (ui.dp("gap1") * density).toInt(), side, (ui.dp("gap2") * density).toInt())
+        fun px(name: String) = (ui.dp(name) * density).toInt()
+        val inside = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(px("gap4"), px("gap2"), px("gap4"), px("gap2"))
+            points.forEachIndexed { i, point ->
+                if (i > 0) addView(View(c).apply { setBackgroundColor(ui.color("separator")) },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, density.toInt())))
+                addView(TextView(c).apply {
+                    text = point
+                    setTextColor(ui.color("text"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, ui.textSize("subhead"))
+                    setPaddingRelative(0, px("gap2"), 0, px("gap2"))
+                })
+            }
+        }
+        return LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.header(c, header))
+            addView(ui.card(c, inside))
+        }
     }
 
     /** A small sun: a ring and eight short rays, in one colour, on nothing. */

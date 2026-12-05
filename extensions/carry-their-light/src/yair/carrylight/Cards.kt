@@ -49,42 +49,47 @@ internal class Cards(
         val journey = Journey.fromBanner(a, live.following(trip)) ?: return null
         val spots = live.spots(journey)
         ready(spots)
-        val spot = journey.onScreen(spots)
-            ?: return trace.skip("navigation", "step ${a.optInt("shown")} (on ${a.optInt("step")}, ${a.optString("kind")}, steps ${if (journey.knowsSteps) "known" else "unknown"}) isn't a long ride or wait; long: ${describe(spots)}")
-        val hero = heroes(spots, journey, store)[spot.key]
-            ?: return trace.skip("navigation", "no hero for ${spot.kind} ${spot.minutes} min: ${whyNot(spot, spots, journey)}")
+        val spot = journey.onScreen(spots) ?: return null
+        val hero = heroes(spots, journey, store)[spot.key] ?: return missing("navigation", spot, spots, journey)
         // Seen while on it: that spot's notification isn't needed. (Seen ahead, it still is.)
         if (spot === journey.current(spots)) store.markSeen(spot.key)
-        store.markShown(hero.id)
-        // Without Follow your trips there's no Home card and no notification: said once, here.
-        val hint = live.following(trip) == null && !store.hinted()
+        shown(spot, hero)
+        // Without Follow your trips there's no Home card and no notification: said here, again a week later if still off.
+        val hint = live.following(trip) == null && store.hintDue()
         if (hint) store.setHinted()
         return card(c, hero, spot.key, hint)
     }
 
     private fun homeOf(c: Context, a: JSONObject): View? {
         val trip = a.optJSONObject("trip") ?: return null
-        val journey = live.following(trip) ?: return trace.skip("home", "no trip event for this trip yet")
+        val journey = live.following(trip) ?: return null
         val spots = live.spots(journey)
         ready(spots)
-        val spot = journey.current(spots) ?: return trace.skip("home", "the trip isn't on a long ride or wait; long: ${describe(spots)}")
-        val hero = heroes(spots, journey, store)[spot.key]
-            ?: return trace.skip("home", "no hero for ${spot.kind} ${spot.minutes} min: ${whyNot(spot, spots, journey)}")
-        store.markShown(hero.id)
+        val spot = journey.current(spots) ?: return null
+        val hero = heroes(spots, journey, store)[spot.key] ?: return missing("home", spot, spots, journey)
+        // Seen on Home while on it: that spot's notification isn't needed either.
+        store.markSeen(spot.key)
+        shown(spot, hero)
         return ui.card(c, card(c, hero, spot.key, hint = false))
     }
 
-    // Temporary, for testing: why a card didn't show, in the extension's Log, once per reason and place.
-    private val trace = Trace(kav)
+    /** A hero on a card: they stay that spot's for the trip. */
+    private fun shown(spot: Spot, hero: Sticker) {
+        store.lock(spot.key, hero.id)
+        store.markShown(hero.id)
+    }
 
-    private fun describe(spots: List<Spot>) =
-        if (spots.isEmpty()) "none (min ${live.prefs.minutes}, every ${live.prefs.every}, waits ${live.prefs.waits})"
-        else spots.joinToString { "${it.kind} leg ${it.leg} ${it.minutes} min" }
+    private val problems = Problems(kav)
 
-    private fun whyNot(spot: Spot, spots: List<Spot>, journey: Journey) = when {
-        store.done(spot.key) -> "opened or hidden earlier"
-        journey.past(spot, System.currentTimeMillis() / 1000) -> "already past"
-        else -> "${store.queue().size} heroes ready for ${spots.count { !store.done(it.key) }} spots"
+    /**
+     * A long ride or wait with no hero. Opened or closed with ✕ is as it should be; anything else (gone past, or not
+     * enough heroes ready) goes in the extension's Log, once per reason and place.
+     */
+    private fun missing(place: String, spot: Spot, spots: List<Spot>, journey: Journey): View? {
+        if (store.done(spot.key)) return null
+        val why = if (journey.past(spot, System.currentTimeMillis() / 1000)) "already past"
+            else "${store.queue().size} heroes ready for ${spots.count { !store.done(it.key) }} long rides and waits"
+        return problems.log(place, "No hero for a ${spot.minutes}-minute ${spot.kind}: $why")
     }
 
     /** Enough heroes ready for every spot of the trip. */
@@ -175,12 +180,12 @@ internal class Cards(
         }
     }
 
-    /** Temporary, for testing: a line in the Log when a card doesn't show, only when the reason changes. */
-    private class Trace(private val kav: Kav) {
+    /** A line in the Log when a card that should show doesn't, only when the reason changes. */
+    private class Problems(private val kav: Kav) {
         private val last = HashMap<String, String>()
 
-        fun skip(place: String, why: String): View? {
-            if (last.put(place, why) != why) kav.log("No card ($place): $why")
+        fun log(place: String, why: String): View? {
+            if (last.put(place, why) != why) kav.log("$why ($place)")
             return null
         }
     }

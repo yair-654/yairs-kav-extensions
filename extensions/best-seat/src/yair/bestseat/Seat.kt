@@ -228,12 +228,13 @@ internal object Seat {
         val sunnier = if (right > left) Side.RIGHT else Side.LEFT
         val most = max(left, right)
         val sunUpMin = sunUpSec / 60
-        if (most < MIN_SIDE || most / sunUpMin < SHADE_BOTH) {
-            // Little sun on either side's windows: because the sun is high, ahead or behind ("shade on both sides"), or
-            // because it's low and weak, near sunrise or sunset (no line, as at night).
-            return result(if (possible / sunUpMin >= STRONG) Answer.BothShade else Answer.Nothing("weak sun"))
-        }
-
+        val strong = possible / sunUpMin >= STRONG
+        // Almost no sun on either side's windows. With strong sun that's because it's high, ahead or behind: "shade on both
+        // sides". With weak sun near sunrise or sunset: no line, as at night.
+        if (most < MIN_SIDE) return result(if (strong) Answer.BothShade else Answer.Nothing("weak sun"))
+        // Strong sun that barely reaches the windows: shade on both sides. Low, weak sun is told like any other: it shines
+        // straight into the eyes through a side window.
+        if (strong && most / sunUpMin < SHADE_BOTH) return result(Answer.BothShade)
         val share = most / (left + right)
         fun pick(s: Side) = if (want == Want.SHADE) s.other else s
         if (share >= ALL_THE_WAY) return result(Answer.OneSide(pick(sunnier), true))

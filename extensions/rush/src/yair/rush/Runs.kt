@@ -13,9 +13,6 @@ import java.io.File
 internal class Runs(context: Context) {
     class Run(val kind: RunMath.Kind, val metres: Int, val seconds: Int, val spare: Int, val board: Long, val at: Long) {
         val tight get() = spare < RunMath.TIGHT_S
-
-        /** The time to spare if the rider set out now; null once the run no longer makes the bus. */
-        fun spareNow(): Int? = (board - now() - seconds).toInt().takeIf { it >= RunMath.MIN_SPARE_S }
     }
 
     private val dir = File(context.noBackupFilesDir, "rush-extension").apply { mkdirs() }

@@ -25,8 +25,13 @@ import android.view.WindowManager
 import java.lang.ref.WeakReference
 import kotlin.random.Random
 
-/** One alarm: the stop to get off at, and the number to type when that's how it stops. missed: you rode past it. */
-class Ring(val key: String, val stopName: String, val line: String, val test: Boolean, val missed: Boolean = false) {
+/**
+ * One alarm: the stop it's about, and the number to type when that's how it stops. Kind: RIDE, your stop is coming;
+ * MISSED, you rode past it; WAIT, the ride you wait for is coming.
+ */
+class Ring(val key: String, val stopName: String, val line: String, val test: Boolean, val kind: Kind = Kind.RIDE) {
+    enum class Kind { RIDE, MISSED, WAIT }
+    val missed: Boolean get() = kind == Kind.MISSED
     val code: String = (1000 + Random.nextInt(9000)).toString()
 }
 
@@ -46,6 +51,7 @@ class Ringer(private val core: Core) {
     private var flagged: WeakReference<Activity>? = null
     private var player: MediaPlayer? = null
     private var tone: ToneGenerator? = null
+    private val receivers = ArrayList<BroadcastReceiver>()
 
     private val app get() = core.app
     private val nm get() = app.getSystemService(NotificationManager::class.java)
@@ -57,7 +63,7 @@ class Ringer(private val core: Core) {
     private val watchdog = object : Runnable {
         override fun run() {
             if (current == null) return
-            if (!core.alive()) { stop("switched off"); core.watcher.shutDown(); return }
+            if (!core.alive()) { core.cleanUp(); return }
             core.main.postDelayed(this, 2_000)
         }
     }
@@ -65,7 +71,7 @@ class Ringer(private val core: Core) {
         override fun run() {
             if (current == null) return
             // Switched off or reloaded: Kav no longer calls this copy, so it stops its own alarm.
-            if (!core.alive()) { stop("switched off"); core.watcher.shutDown(); return }
+            if (!core.alive()) { core.cleanUp(); return }
             notifyNow()
             core.main.postDelayed(this, REPOST_MS)
         }
@@ -88,6 +94,7 @@ class Ringer(private val core: Core) {
     fun ring(r: Ring) {
         if (r.test && current?.test == false) { core.kav.log("test skipped: a real alarm is ringing"); return }
         if (current != null) stop("another alarm")
+        core.sounds.stopPreview()
         current = r
         endsAt = SystemClock.elapsedRealtime() + core.prefs.giveUpMin * 60_000L
         startSound()
@@ -129,6 +136,12 @@ class Ringer(private val core: Core) {
 
     private val RIDER = setOf("tapped", "held", "number", "notification")
 
+    /** Switched off or updated: the listeners this copy registered go too, so nothing of it is left in Kav. */
+    fun cleanUp() {
+        for (r in receivers) try { app.unregisterReceiver(r) } catch (x: Exception) {}
+        receivers.clear()
+    }
+
     fun channelId() = if (core.prefs.vibrate) CH_BUZZ else CH_STILL
 
     fun overlayGone(v: View) {
@@ -169,13 +182,16 @@ class Ringer(private val core: Core) {
             vibrationPattern = PATTERN
             enableLights(true)
             lightColor = RED
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
-        val still = NotificationChannel(CH_STILL, core.t("Wake Me Up alarm, no vibration", "ההתראה של תעיר אותי, בלי רטט"), NotificationManager.IMPORTANCE_HIGH).apply {
-            description = core.t("When nonstop vibration is off", "כשרטט בלי הפסקה כבוי")
+        val still = NotificationChannel(CH_STILL, core.t("Wake Me Up alarm, one buzz", "ההתראה של תעיר אותי, רטט אחד"), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = core.t("When nonstop vibration is off: it buzzes once", "כשרטט בלי הפסקה כבוי: רוטט פעם אחת")
             setSound(null, null)
-            enableVibration(false)
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            enableVibration(true)
+            vibrationPattern = ONCE
+            enableLights(true)
+            lightColor = RED
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         for (old in OLD_CHANNELS) try { m.deleteNotificationChannel(old) } catch (x: Exception) {}
         m.createNotificationChannels(listOf(buzz, still))
@@ -187,20 +203,29 @@ class Ringer(private val core: Core) {
                 val action = i.action
                 core.main.post {
                     when (action) {
-                        actionStop -> if (current?.test == true || core.prefs.stopWith == "tap") stop("notification")
-                        actionGone -> if (current != null && core.alive()) notifyNow() // swiped away: back it comes
+                        actionStop -> {
+                            core.kav.log("notification button pressed")
+                            if (current?.test == true || core.prefs.stopWith == "tap") stop("notification")
+                        }
+                        actionGone -> when {
+                            // A test also ends when its notification is swiped away, on the lock screen too.
+                            current?.test == true -> stop("test swiped away")
+                            current != null && core.alive() -> notifyNow() // a real alarm: swiped away, back it comes
+                        }
                     }
                 }
             }
         }
         val f = IntentFilter().apply { addAction(actionStop); addAction(actionGone) }
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(r, f)
+        receivers += r
         // Unlocked while it rings: now Kav may come to the front with the alarm.
         val unlocked = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) { core.main.post { bringForward() } }
         }
         val u = IntentFilter(Intent.ACTION_USER_PRESENT)
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(unlocked, u, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(unlocked, u)
+        receivers += unlocked
     }
 
     private fun notifyNow() {
@@ -210,49 +235,53 @@ class Ringer(private val core: Core) {
         val left = endsAt - SystemClock.elapsedRealtime()
         if (left <= 0) { stop("time limit"); return }
         val where = where(r)
+        // A test: its name already says so ("Test alarm"), with nothing more under it.
         val how = when {
-            r.test -> core.t("A test.", "בדיקה.")
-            p.stopWith == "tap" -> core.t("Tap I'm getting off to stop it.", "לחצו על אני יורד/ת כדי לעצור.")
+            r.test -> null
+            p.stopWith == "tap" -> core.t("Tap ${button(r)} to stop it.", "לחצו על ${button(r)} כדי לעצור.")
             p.stopWith == "hold" -> core.t("Open Kav and hold the button.", "פתחו את Kav והחזיקו את הכפתור.")
             else -> core.t("Open Kav and type the number.", "פתחו את Kav והקלידו את המספר.")
         }
+        // The stop button (tap way, and tests), also on the lock screen. It needs no unlocking: all it can do is stop the
+        // alarm, and it shows nothing about the ride.
+        val action = if (r.test || p.stopWith == "tap") {
+            val label = if (r.test) core.t("End test", "סיום הבדיקה") else button(r)
+            Notification.Action.Builder(Icon.createWithResource(app, android.R.drawable.ic_lock_idle_alarm), label,
+                broadcast(actionStop, 1)).build()
+        } else null
         val b = Notification.Builder(app, channelId())
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title(r))
             .setContentText(where)
-            .setStyle(Notification.BigTextStyle().bigText("$where\n$how"))
+            .setStyle(Notification.BigTextStyle().bigText(if (how == null) where else "$where\n$how"))
             .setCategory(Notification.CATEGORY_ALARM)
-            // On the lock screen only the public version shows: its title, no stop, no line.
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(Notification.Builder(app, channelId())
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(title(r))
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setColor(RED)
-                .build())
+            // Shown whole on the lock screen, with its button: Android hides the buttons of a hidden version.
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setOnlyAlertOnce(false)
+            // Nonstop vibration off: it buzzes once, not again each time it's posted.
+            .setOnlyAlertOnce(!p.vibrate)
             .setColor(RED)
             .setDeleteIntent(broadcast(actionGone, 2))
             // Android removes it by itself at the time limit, even if Kav is closed and can't.
             .setTimeoutAfter(left)
         openKav()?.let { b.setContentIntent(it) }
-        if (r.test || p.stopWith == "tap") {
-            val label = if (r.test) core.t("End test", "סיום הבדיקה") else core.t("I'm getting off", "אני יורד/ת")
-            val action = Notification.Action.Builder(
-                Icon.createWithResource(app, android.R.drawable.ic_lock_idle_alarm), label, broadcast(actionStop, 1))
-            // Android 12 and newer: the button asks to unlock first.
-            if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
-            b.addAction(action.build())
-        }
+        if (action != null) b.addAction(action)
         val n = b.build()
-        // Insistent: Android repeats the vibration until the notification goes or the shade is opened (then it's posted again).
-        n.flags = n.flags or Notification.FLAG_INSISTENT
+        // Nonstop: insistent, so Android repeats the vibration until the notification goes or the shade is opened (then
+        // it's posted again).
+        if (p.vibrate) n.flags = n.flags or Notification.FLAG_INSISTENT
         try { m.notify(NOTIFICATION_ID, n) } catch (x: Exception) { core.kav.log("notification: ${x.message}") }
     }
 
-    fun title(r: Ring): String =
-        if (r.missed) core.t("You missed your stop", "פספסת את התחנה") else core.t("Your stop!", "התחנה שלך!")
+    fun title(r: Ring): String = when (r.kind) {
+        Ring.Kind.MISSED -> core.t("You missed your stop", "פספסת את התחנה")
+        Ring.Kind.WAIT -> core.t("Your ride is coming!", "הקו שלך מגיע!")
+        Ring.Kind.RIDE -> core.t("Your stop!", "התחנה שלך!")
+    }
+
+    /** The stop button's words. */
+    fun button(r: Ring): String =
+        if (r.kind == Ring.Kind.WAIT) core.t("I'm ready", "אני מוכן/ה") else core.t("I'm getting off", "אני יורד/ת")
 
     fun where(r: Ring): String {
         val stop = r.stopName.ifBlank { core.t("your stop", "התחנה שלך") }
@@ -275,9 +304,21 @@ class Ringer(private val core: Core) {
 
     private fun startSound() {
         if (!core.prefs.sound) return
-        // At the rider's own alarm volume: it never changes their volume.
-        val uri = try { RingtoneManager.getActualDefaultRingtoneUri(app, RingtoneManager.TYPE_ALARM) } catch (x: Exception) { null }
-            ?: Settings.System.DEFAULT_ALARM_ALERT_URI
+        // At the rider's own alarm volume: it never changes their volume. The sound they chose; if it's gone, the
+        // phone's default alarm sound; if that won't play either, a loud beep.
+        if (play(core.sounds.forAlarm())) return
+        if (core.sounds.chosenUri.isNotEmpty()) {
+            core.kav.log("chosen sound won't play: the default alarm sound instead")
+            if (play(core.sounds.defaultUri())) return
+        }
+        core.kav.log("alarm sound won't play: beeping instead")
+        try {
+            tone = ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME) // relative to the alarm volume
+            core.main.post(beep)
+        } catch (y: Exception) { core.kav.log("beep: ${y.message}") }
+    }
+
+    private fun play(uri: android.net.Uri): Boolean {
         try {
             player = MediaPlayer().apply {
                 setAudioAttributes(AudioAttributes.Builder()
@@ -289,14 +330,12 @@ class Ringer(private val core: Core) {
                 prepare()
                 start()
             }
+            return true
         } catch (x: Exception) {
-            core.kav.log("alarm sound: ${x.message}, beeping instead")
+            core.kav.log("alarm sound: ${x.message}")
             try { player?.release() } catch (y: Exception) {}
             player = null
-            try {
-                tone = ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME) // relative to the alarm volume
-                core.main.post(beep)
-            } catch (y: Exception) { core.kav.log("beep: ${y.message}") }
+            return false
         }
     }
 

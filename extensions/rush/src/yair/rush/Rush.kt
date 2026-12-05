@@ -16,13 +16,15 @@ class Rush : KavExtension {
         val settings = Settings(kav)
         val texts = Texts(kav)
         val runs = Runs(app)
+        val follow = Follow(kav, app)
 
         lateinit var views: Views
         fun refreshChip() = main.post { kav.part("results.options", "after", Kav.Card { c, about -> views.chipRow(c, about) }) }
         fun refreshGuide() = main.post { kav.part("nav.card", "before", Kav.Card { c, about -> views.guide(c, about) }) }
+        fun refreshProblem() = main.post { kav.part("nav.problem", "after", Kav.Card { c, about -> views.problem(c, about) }) }
 
         val search = Search(kav, settings, texts, runs) { refreshChip() }
-        val changes = Changes(app, kav, settings, texts, runs, search) { refreshGuide() }
+        val changes = Changes(app, kav, settings, texts, runs, search, follow, { refreshGuide() }, { refreshProblem() })
         views = Views(kav, texts, runs, search, changes)
 
         search.install()
@@ -30,10 +32,10 @@ class Rush : KavExtension {
         kav.card("results", Kav.Card { c, about -> views.routeLine(c, about) })
         kav.part("results.endpoints", "after", Kav.Card { _, about -> views.endpoints(about) })
         kav.part("trip.walk", "replace", Kav.Card { c, about -> views.tripWalk(c, about) })
-        kav.part("nav.problem", "after", Kav.Card { c, about -> views.problem(c, about) })
+        refreshProblem()
         refreshChip()
         refreshGuide()
-        val safety = SafetyView(kav, texts)
+        val safety = SafetyView(kav, texts, settings, follow)
         kav.settingsScreen(Kav.Screen { c, _ -> safety.create(c) })
         kav.log("Rush: ready")
     }

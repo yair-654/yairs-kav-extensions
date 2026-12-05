@@ -17,8 +17,8 @@ internal class Rides(private val kav: Kav, private val prefs: Prefs, private val
         const val KEEP = 64
     }
 
-    /** start, end: when the ride runs, by live times where Kav has them (Unix seconds). */
-    class Worked(val answer: Answer, val want: Want, val start: Long, val end: Long)
+    /** start, end: when the ride runs, by live times where Kav has them (Unix seconds). mode: its kind (GTFS route type). */
+    class Worked(val answer: Answer, val want: Want, val start: Long, val end: Long, val mode: Int)
 
     private val kept = object : LinkedHashMap<String, Worked>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Worked>) = size > KEEP
@@ -43,7 +43,7 @@ internal class Rides(private val kav: Kav, private val prefs: Prefs, private val
         ).joinToString("|")
         synchronized(kept) { kept[key] }?.let { return it }
 
-        val worked = Worked(work(leg, start, end, want, where), want, start, end)
+        val worked = Worked(work(leg, start, end, want, where), want, start, end, mode)
         synchronized(kept) { kept[key] = worked }
         return worked
     }

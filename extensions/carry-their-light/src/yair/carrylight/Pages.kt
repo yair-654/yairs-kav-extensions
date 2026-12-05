@@ -9,10 +9,12 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import kav.kavapp.api.Kav
-import org.json.JSONArray
 import org.json.JSONObject
 
-/** The extension's own pages, opened from its page in Settings › Extensions (and Read about a hero from the widget). */
+/**
+ * The extension's own views: its section under the settings Kav draws (where heroes show, Yom HaZikaron and Drishat
+ * Shalom), Heroes you met (opened from its page in Settings › Extensions), and Read about a hero (from the widget).
+ */
 internal class Pages(
     private val kav: Kav,
     private val store: Store,
@@ -22,56 +24,77 @@ internal class Pages(
 ) {
     private val ui get() = kav.ui()
 
-    /** Add a sticker: a sticker the rider saw, added on Drishat Shalom's site, in the browser. Drawn by Kav. */
-    fun addSticker(c: Context): View {
+    /**
+     * The hero the Read about a hero page shows, until its story closes (or 10 minutes pass): the same one if Kav makes
+     * the page again.
+     */
+    private var reading: Pair<String, Long>? = null
+
+    /**
+     * Under the settings Kav draws, in Kav's own pieces: where heroes show, the Yom HaZikaron rule, and Drishat Shalom,
+     * which opens its credit, Visit and Add a sticker in a sheet.
+     */
+    fun settings(c: Context): View {
         val t = lang.texts
-        val page = JSONObject().put("sections", JSONArray().put(JSONObject().put("blocks", JSONArray()
-            .put(text(t.sawSticker))
-            .put(link(t.addSticker, Site.addPage(lang.story), primary = true)))))
-        return ui.blocks(c, page.toString())
+        return column(c).apply {
+            addFill(ui.header(c, t.whereTitle))
+            for (point in t.wherePoints) {
+                addFill(ui.card(c, paragraph(c, point)))
+                addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap2")))
+            }
+            addFill(ui.header(c, t.memorialTitle))
+            addFill(ui.card(c, paragraph(c, t.memorialText)))
+            addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap4")))
+            addFill(ui.card(c, ui.row(c, "info", t.drishatShalom, null) { ui.sheet(c, t.drishatShalom, drishatShalom(c)) }))
+        }
     }
 
-    /** About Drishat Shalom: the credit, where heroes show and Yom HaZikaron. Drawn by Kav. */
-    fun about(c: Context): View {
+    /** Drishat Shalom's sheet: the credit and their site, and a sticker the rider saw, added there in the browser. */
+    private fun drishatShalom(c: Context): View {
         val t = lang.texts
-        val page = JSONObject().put("sections", JSONArray()
-            .put(JSONObject().put("blocks", JSONArray()
-                .put(text(t.credit))
-                .put(link(t.visitSite, Site.home(lang.story), primary = false))))
-            .put(JSONObject().put("title", t.whereTitle).put("blocks", JSONArray().put(text(t.whereText))))
-            .put(JSONObject().put("title", t.memorialTitle).put("blocks", JSONArray().put(text(t.memorialText)))))
-        return ui.blocks(c, page.toString())
+        val he = lang.story
+        val gap = ui.px(c, "gap3")
+        return column(c).apply {
+            addFill(paragraph(c, t.credit))
+            addFill(ui.button(c, t.visitSite, false) { openOutside(c, Site.home(he)) })
+            addView(View(c), LinearLayout.LayoutParams(1, gap))
+            addFill(ui.header(c, t.sawSticker))
+            addFill(paragraph(c, t.addStickerText))
+            addFill(ui.button(c, t.addSticker, true) { openOutside(c, Site.addPage(he)) })
+        }
     }
 
-    /** Read about a hero: the widget's hero (args {"hero"}), else the next one waiting. They're then met. */
+    private fun paragraph(c: Context, s: String) = ui.text(c, s).apply {
+        val g = ui.px(c, "gap3")
+        setPadding(0, g / 2, 0, g)
+    }
+
+    /** Read about a hero, from the widget: its hero (args {"hero"}), else the next one waiting. They're then met. */
     fun read(c: Context, args: String): View {
         val id = try { JSONObject(args).str("hero") } catch (e: Exception) { null }
+            ?: reading?.takeIf { System.currentTimeMillis() - it.second < 10 * 60_000L }?.first
         val frame = FrameLayout(c)
         fun load() {
             frame.removeAllViews()
             frame.addView(ProgressBar(c), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             picker.now(id) { s ->
                 frame.removeAllViews()
-                if (s != null) {
-                    // Over the whole screen; under Kav's header only when it can't be.
-                    if (!story.read(c, s)) {
-                        store.open(s, spot = null)
-                        picker.ensure(force = true)
-                        frame.addView(story.page(c, s.id, onBack = null), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                    }
-                } else {
+                if (s == null) {
                     frame.addView(offline(c) { load() }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                    return@now
+                }
+                reading = s.id to System.currentTimeMillis()
+                // Over the whole screen; under Kav's header only when it can't be.
+                if (!story.read(c, s) { reading = null }) {
+                    store.open(s, spot = null)
+                    picker.ensure(force = true)
+                    frame.addView(story.page(c, s.id, onBack = null), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 }
             }
         }
         load()
         return frame
     }
-
-    private fun text(s: String) = JSONObject().put("type", "text").put("text", s)
-
-    private fun link(label: String, url: String, primary: Boolean) = JSONObject().put("type", "button").put("label", label)
-        .put("style", if (primary) "primary" else "secondary").put("action", JSONObject().put("link", url))
 
     private fun offline(c: Context, retry: () -> Unit): View = column(c).apply {
         gravity = Gravity.CENTER
@@ -84,7 +107,8 @@ internal class Pages(
         addFill(ui.button(c, lang.texts.tryAgain, false) { retry() })
     }
 
-    /** Heroes you met: the saved ones first, a small search, and Clear the list. A tap opens the hero's story. */
+    /** Heroes you met: Read about a hero, the saved ones first, a small search, and Clear the list. A tap opens the
+     *  hero's story. */
     fun met(c: Context): View = MetList(c)
 
     private inner class MetList(c: Context) : ScrollView(c) {
@@ -92,6 +116,9 @@ internal class Pages(
         private val rows = column(c)
         private var query = ""
         private var searching = false
+        private var loading = false
+        /** The list as it was last drawn: drawn again only when the heroes met change, so a search being typed stays. */
+        private var drawn: String? = null
         private val changed: () -> Unit = { main.post { if (isAttachedToWindow) fill() } }
 
         init {
@@ -110,14 +137,19 @@ internal class Pages(
             super.onDetachedFromWindow()
         }
 
-        private fun fill() {
+        private fun fill(force: Boolean = false) {
+            val all = store.met()
+            val now = all.joinToString { "${it.id}${it.saved}" }
+            if (!force && now == drawn) return
+            drawn = now
+
             val c = context
             val t = lang.texts
             list.removeAllViews()
             val g = ui.px(c, "gap4")
             // Kav's page already keeps its sides clear.
             list.setPadding(0, ui.px(c, "gap2"), 0, g)
-            val all = store.met()
+            list.addFill(ui.button(c, t.readHero, true) { readNow(c) })
             if (all.isEmpty()) {
                 list.addFill(ui.text(c, t.empty, "body", "textSecondary").apply { setPadding(0, g, 0, g) })
                 return
@@ -127,13 +159,24 @@ internal class Pages(
             list.addFill(row(c).apply {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
                 if (searching) addWeighted(ui.textField(c, query, t.search, false, "search") { q -> query = q; showRows(all) })
-                else addView(ui.iconButton(c, "search", t.search) { searching = true; fill() })
+                else addView(ui.iconButton(c, "search", t.search) { searching = true; fill(force = true) })
             })
             list.addFill(rows)
             showRows(all)
 
             list.addView(View(c), LinearLayout.LayoutParams(1, g))
             list.addFill(ui.button(c, t.clear, false) { ui.dialog(c, t.clear, t.clearText, t.clearConfirm) { store.clearMet() } })
+        }
+
+        /** A new hero over the screen, one the trip under way doesn't show; without a connection, say so. */
+        private fun readNow(c: Context) {
+            if (loading) return
+            loading = true
+            picker.now(null) { s ->
+                loading = false
+                if (s != null) story.open(c, s, spot = null)
+                else ui.dialog(c, lang.texts.readHero, lang.texts.noConnection, lang.texts.tryAgain) { readNow(c) }
+            }
         }
 
         private fun showRows(all: List<Store.Met>) {

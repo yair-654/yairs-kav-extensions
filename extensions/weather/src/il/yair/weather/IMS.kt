@@ -159,6 +159,22 @@ object IMS {
         null
     }
 
+    /**
+     * The place list from locations_info in English and Hebrew (either may be missing): lid -> City with both names,
+     * where it is, and its land warning region. Null when neither can be read.
+     */
+    fun cities(enBody: String?, heBody: String?): Map<Int, City>? {
+        val en = enBody?.let { parseLocations(it) }?.takeIf { it.isNotEmpty() }
+        val he = heBody?.let { parseLocations(it) }?.takeIf { it.isNotEmpty() }
+        val base = en ?: he ?: return null
+        val regions = parseRegions((if (en != null) enBody else heBody) ?: "")
+        val m = HashMap<Int, City>()
+        for ((lid, p) in base) {
+            m[lid] = City(lid, en?.get(lid)?.first ?: "", he?.get(lid)?.first ?: "", p.second, p.third, regions[lid])
+        }
+        return m
+    }
+
     /** locations_info's land warning region per lid. */
     fun parseRegions(body: String): Map<Int, Int> = try {
         val data = JSONObject(body).getJSONObject("data")
@@ -279,7 +295,7 @@ object IMS {
      */
     class Warning(val key: String, val level: Level, val levelFromText: Level?, val severityId: Int, val type: Int,
                   val fromSec: Long?, val toSec: Long?, val regions: MutableSet<Int>, val groups: MutableSet<Int>,
-                  val textEn: String, val textHe: String, val whatEn: String?, val whatHe: String?) {
+                  val textEn: String, val textHe: String, val whatEn: String?, val whatHe: String?, val early: Boolean = false) {
         /** Whether it holds at a time. With no end, it holds until the end of its first day (Israel time). */
         fun holdsAt(atSec: Long): Boolean {
             val from = fromSec ?: 0L
@@ -304,28 +320,39 @@ object IMS {
         return c.timeInMillis / 1000
     }
 
-    /** severity_id as a level: 1 red, 2 orange, 3 yellow. Null for any other number. */
+    /**
+     * severity_id as a level, only as a fallback for a warning with no color word. Seen on Dec 5, 2026: 2 yellow early
+     * warning, 3 yellow warning, 4 orange warning, 5 orange early warning; 1 has been red. Null for any other number.
+     */
     fun levelOf(severityId: Int): Level? = when (severityId) {
         1 -> Level.RED
-        2 -> Level.ORANGE
-        3 -> Level.YELLOW
+        2, 3 -> Level.YELLOW
+        4, 5 -> Level.ORANGE
         else -> null
     }
 
-    private val COLOR_WORD = Regex("^(red|orange|yellow)\\s+warning\\b", RegexOption.IGNORE_CASE)
+    // "Yellow Warning of ...", and since Dec 2026 also "Orange Early Warning of ..." (a warning a day or more ahead).
+    private val COLOR_WORD = Regex("^(red|orange|yellow)\\s+(?:early\\s+)?warning\\b", RegexOption.IGNORE_CASE)
+    private val EARLY = Regex("^(?:red|orange|yellow)\\s+early\\s+warning\\b", RegexOption.IGNORE_CASE)
+    // The Hebrew: "אזהרה צהובה על ..." and the early one, "התראה מוקדמת כתומה על ...".
+    private val COLOR_WORD_HE = Regex("^(?:אזהרה|התראה\\s+מוקדמת)\\s+(אדומה|כתומה|צהובה)")
     private val WHAT = Regex("\\bwarning\\s+of\\s+(.+?)\\s+in\\s", RegexOption.IGNORE_CASE)
     private val UPDATE = Regex("^(update|עדכון)\\s*:\\s*", RegexOption.IGNORE_CASE)
     // "אזהרה צהובה על אינדקס שריפות גבוה בהרי הגליל, ...": the words after "על" (or "מפני") up to the first place,
     // which starts with ב. Seen in IMS's Hebrew on Nov 28, 2026.
-    private val WHAT_HE = Regex("^אזהרה\\s+\\S+\\s+(?:על|מפני)\\s+(.+?)\\s+ב\\S")
+    private val WHAT_HE = Regex("^(?:אזהרה|התראה\\s+מוקדמת)\\s+\\S+\\s+(?:על|מפני)\\s+(.+?)\\s+ב\\S")
 
-    /** The level a warning's English text starts with ("Yellow Warning of ..."), or null. */
-    fun levelOfText(textEn: String): Level? = when (COLOR_WORD.find(textEn)?.groupValues?.get(1)?.lowercase(Locale.US)) {
-        "red" -> Level.RED
-        "orange" -> Level.ORANGE
-        "yellow" -> Level.YELLOW
-        else -> null
-    }
+    /** The level a warning's text starts with ("Yellow Warning of ...", else "אזהרה צהובה על ..."), or null. */
+    fun levelOfText(textEn: String, textHe: String = ""): Level? =
+        when (COLOR_WORD.find(textEn)?.groupValues?.get(1)?.lowercase(Locale.US) ?: COLOR_WORD_HE.find(textHe)?.groupValues?.get(1)) {
+            "red", "אדומה" -> Level.RED
+            "orange", "כתומה" -> Level.ORANGE
+            "yellow", "צהובה" -> Level.YELLOW
+            else -> null
+        }
+
+    /** Whether it's an early warning, given a day or more ahead ("Yellow Early Warning of ..." / "התראה מוקדמת ..."). */
+    fun isEarly(textEn: String, textHe: String): Boolean = EARLY.containsMatchIn(textEn) || textHe.startsWith("התראה מוקדמת")
 
     /** "Yellow Warning of STRONG WINDS in Carmel ..." -> "strong winds"; null when the text isn't worded that way. */
     fun whatOf(textEn: String): String? {
@@ -400,13 +427,14 @@ object IMS {
         if (textEn.isEmpty() && textHe.isEmpty()) return null
         val severityId = o.optString("severity_id").toIntOrNull() ?: 0
         val type = o.optString("warning_type_id").toIntOrNull() ?: 0
-        val fromText = levelOfText(textEn)
+        val fromText = levelOfText(textEn, textHe)
         val level = fromText ?: levelOf(severityId) ?: Level.YELLOW
         val key = listOf("wid", "id", "warning_id", "nid").firstNotNullOfOrNull { o.optString(it).takeIf { s -> s.isNotEmpty() && s != "null" } }
             ?: "$type|$from|$to|${textEn.hashCode()}"
         val groups = HashSet<Int>()
         collectInts(o.opt("groups"), groups)
-        return Warning(key, level, fromText, severityId, type, from, to, regions, groups, textEn, textHe, whatOf(textEn), whatOfHe(textHe))
+        return Warning(key, level, fromText, severityId, type, from, to, regions, groups, textEn, textHe, whatOf(textEn), whatOfHe(textHe),
+            isEarly(textEn, textHe))
     }
 
     private fun collectInts(v: Any?, into: MutableSet<Int>) {
@@ -424,30 +452,4 @@ object IMS {
 
     /** IMS texts come with HTML and padding: one clean line. */
     fun clean(s: String): String = s.replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").trim().replace(Regex("\\s+"), " ")
-
-    // ---------------- Built-in locations ----------------
-
-    /** IMS's biggest places, for when locations_info can't be fetched. Jerusalem's and Haifa's land regions are known. */
-    fun builtinLocations(): Map<Int, City> {
-        val rows = listOf(
-            arrayOf<Any?>(1, "Jerusalem", "ירושלים", 31.7780, 35.2000, 118),
-            arrayOf<Any?>(2, "Tel Aviv coast", "תל-אביב", 32.0821, 34.7802, null),
-            arrayOf<Any?>(3, "Haifa", "חיפה", 32.7900, 34.9900, 92),
-            arrayOf<Any?>(6, "Ashdod", "אשדוד", 31.8011, 34.6410, null),
-            arrayOf<Any?>(8, "Be'er Sheva", "באר שבע", 31.2497, 34.7997, null),
-            arrayOf<Any?>(17, "Herzliya", "הרצליה", 32.1643, 34.8423, null),
-            arrayOf<Any?>(31, "Eilat", "אילת", 29.5552, 34.9511, null),
-            arrayOf<Any?>(50, "Safed", "צפת", 32.9707, 35.4959, null),
-            arrayOf<Any?>(40, "Tiberias", "טבריה", 32.7920, 35.5390, null),
-            arrayOf<Any?>(28, "Beitar Illit", "ביתר עילית", 31.6977, 35.1205, null),
-            arrayOf<Any?>(19, "Modi'in", "מודיעין", 31.8960, 35.0199, null),
-            arrayOf<Any?>(12, "Ashkelon", "אשקלון", 31.6654, 34.5638, null)
-        )
-        val m = LinkedHashMap<Int, City>()
-        for (r in rows) {
-            val lid = r[0] as Int
-            m[lid] = City(lid, r[1] as String, r[2] as String, r[3] as Double, r[4] as Double, r[5] as Int?)
-        }
-        return m
-    }
 }

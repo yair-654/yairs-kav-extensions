@@ -3,12 +3,12 @@
   "name": "rush",
   "displayName": "Rush",
   "displayNameHe": "ממהר",
-  "version": "2.1",
-  "release": 4,
-  "minKav": 48,
+  "version": "2.2",
+  "release": 5,
+  "minKav": 54,
   "api": 5,
-  "description": "In a hurry? Rush tries to find buses you can still catch if you jog or run to the stop, and during a trip it checks whether running at a transfer gets you there sooner. It's a gamble: always run safely. Rush works only on searches for leaving now, without stops on the way, and only when Kav itself found routes. It shows only when it finds a run worth it, and adds runs only after you tap it.",
-  "descriptionHe": "ממהרים? ממהר מנסה למצוא אוטובוסים שעוד אפשר לתפוס אם רצים או עושים ריצה קלה לתחנה, ובמהלך נסיעה הוא בודק אם ריצה בהחלפה תביא אתכם מוקדם יותר. זה הימור: רוצו תמיד בזהירות. ממהר עובד רק בחיפוש של יציאה עכשיו, בלי עצירות בדרך, ורק כש־Kav עצמה מצאה מסלולים. הוא מופיע רק כשהוא מוצא ריצה שכדאית, ומוסיף ריצות רק אחרי שמקישים עליו.",
+  "description": "In a hurry? Rush finds buses you can still catch by jogging or running to the stop, and sooner connections at transfers during a trip. It's a gamble: always run safely. Works only for leaving now, without stops on the way, when Kav found routes. Shows up only when a run is worth it, and adds runs only after you tap it.",
+  "descriptionHe": "ממהרים? ״ממהר״ מוצא אוטובוסים שעוד אפשר לתפוס בריצה קלה או בריצה לתחנה, ובמהלך נסיעה גם חיבורים מוקדמים יותר בהחלפות. זה הימור: רוצו תמיד בזהירות. עובד רק ביציאה עכשיו, בלי עצירות בדרך, כש־Kav מצאה מסלולים. מופיע רק כשריצה שווה את זה, ומוסיף ריצות רק אחרי שמקישים עליו.",
   "icon": "icon.png",
   "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
   "native": {
@@ -31,34 +31,34 @@
   ],
   "settings": [
     { "key": "results", "type": "toggle", "label": { "en": "Rush in search results", "he": "ממהר בתוצאות החיפוש" }, "default": true },
+    { "key": "changes", "type": "toggle", "label": { "en": "Sooner connections at transfers", "he": "חיבורים מוקדמים יותר בהחלפות" }, "default": false },
     { "key": "saves", "type": "number", "label": { "en": "Saves at least", "he": "חוסך לפחות" }, "min": 1, "max": 30, "step": 1, "default": 5, "unit": { "en": "min", "he": "דק׳" } },
     { "key": "tight", "type": "toggle", "label": { "en": "Runs with under a minute to spare", "he": "ריצות עם פחות מדקה לפני האוטובוס" }, "default": false },
     { "key": "jog-kmh", "type": "number", "label": { "en": "Jogging speed", "he": "מהירות ריצה קלה" }, "min": 5, "max": 12, "step": 0.5, "default": 8, "unit": { "en": "km/h", "he": "קמ״ש" } },
     { "key": "jog-metres", "type": "number", "label": { "en": "Jog up to", "he": "ריצה קלה עד" }, "min": 100, "max": 2000, "step": 50, "default": 1000, "unit": { "en": "m", "he": "מ׳" } },
     { "key": "run-kmh", "type": "number", "label": { "en": "Running speed", "he": "מהירות ריצה" }, "min": 6, "max": 20, "step": 0.5, "default": 10, "unit": { "en": "km/h", "he": "קמ״ש" } },
-    { "key": "run-metres", "type": "number", "label": { "en": "Run up to", "he": "ריצה עד" }, "min": 50, "max": 1000, "step": 50, "default": 400, "unit": { "en": "m", "he": "מ׳" } },
-    { "key": "changes", "type": "toggle", "label": { "en": "Runs at transfers", "he": "ריצות בהחלפות" }, "default": false }
+    { "key": "run-metres", "type": "number", "label": { "en": "Run up to", "he": "ריצה עד" }, "min": 50, "max": 1000, "step": 50, "default": 400, "unit": { "en": "m", "he": "מ׳" } }
   ],
   "reasons": {
     "results.add": {
       "en": "Routes you can still catch by jogging or running, first in the results, only after you tap Rush.",
-      "he": "מסלולים שעוד אפשר לתפוס בריצה קלה או בריצה, ראשונים בתוצאות, רק אחרי שמקישים על ממהר."
+      "he": "מסלולים שעוד אפשר לתפוס בריצה קלה או בריצה, ראשונים בתוצאות, רק אחרי שמקישים על ״ממהר״."
     },
     "trips.follow": {
-      "en": "With \"Runs at transfers\" on: to check each transfer during a trip, and to switch your trip when you tap Switch.",
-      "he": "כש\"ריצות בהחלפות\" מופעל: כדי לבדוק כל החלפה בנסיעה, ולהחליף את הנסיעה כשמקישים \"החלפה\"."
+      "en": "With \"Sooner connections at transfers\" on: to check each transfer during a trip, and to switch it when you tap Switch trip.",
+      "he": "כש\"חיבורים מוקדמים יותר בהחלפות\" מופעל: לבדוק כל החלפה בנסיעה, ולהחליף את הנסיעה כשמקישים \"להחליף מסלול\"."
     },
     "slot.results": {
       "en": "A red or amber line on routes where you'd run or jog, with how much time you'd have to spare.",
       "he": "שורה אדומה או כתומה על מסלולים שבהם תרוצו, עם כמה זמן יישאר לכם."
     },
     "parts": {
-      "en": "Rush's chip under the time and sort, runs on a trip's page and in the guide, and a line under a missed-transfer warning.",
-      "he": "הכפתור של ממהר מתחת לשעה ולמיון, ריצות בעמוד הנסיעה ובהנחיות, ושורה מתחת לאזהרה על החלפה שלא תספיקו."
+      "en": "Rush's chip under the time and sort, runs on a trip's page and in the guide, and a box under a missed-transfer warning.",
+      "he": "הכפתור של ״ממהר״ מתחת לשעה ולמיון, ריצות בעמוד הנסיעה ובהנחיות, ותיבה מתחת לאזהרה על החלפה שלא תספיקו."
     },
     "notifications": {
-      "en": "Only during a trip, with \"Look for runs at transfers\" on, when running at a transfer gets you there sooner.",
-      "he": "רק במהלך נסיעה, כש\"ריצות בהחלפות\" מופעל, כשריצה בהחלפה תביא אתכם מוקדם יותר."
+      "en": "Only during a trip, with \"Sooner connections at transfers\" on, when a run or a walk at a transfer gets you there sooner.",
+      "he": "רק בנסיעה, כש\"חיבורים מוקדמים יותר בהחלפות\" מופעל, כשריצה או הליכה בהחלפה תביא אתכם מוקדם יותר."
     },
     "data": {
       "en": "Your speeds and choices, and the runs it planned, kept only on this phone.",

@@ -11,11 +11,16 @@ import java.util.concurrent.Executors
 
 // How often the ride is checked while you're on one.
 const val TICK_MS = 2_000L
-// A GPS fix older than this, or rougher than MAX_ACCURACY_M, counts as "no GPS".
+// A GPS fix older than this, or rougher than MAX_ACCURACY_M, counts as "no GPS". (1.0 took 250 m: too rough.)
 const val FRESH_MS = 30_000L
-const val MAX_ACCURACY_M = 250f
-// Without GPS: rings from EARLY_S before Kav's arrival time until LATE_S after it, and never later.
-const val EARLY_S = 20L
+const val MAX_ACCURACY_M = 100f
+// Farther than this from the ride's road, a fix isn't on the road (a rough fix, or a detour): by Kav's time only.
+const val OFF_ROAD_M = 120.0
+// Your speed along the road is measured over this long.
+const val SPEED_WINDOW_MS = 60_000L
+// At the stop by road: ring whatever the times say.
+const val AT_STOP_M = 50.0
+// Never ring more than this long after Kav's arrival time at your stop.
 const val LATE_S = 180L
 // Forget a ride this long after its arrival time.
 const val FORGET_S = 20 * 60L
@@ -28,17 +33,25 @@ const val MISSED_PAST_M = 400f
 // The notification is posted again this often while ringing, so opening the shade can't silence it for good.
 const val REPOST_MS = 15_000L
 const val NOTIFICATION_ID = 47701
-const val CH_BUZZ = "ext.wakemeup.buzz"
-const val CH_STILL = "ext.wakemeup.still"
+// v2: Android keeps a channel's lock-screen and vibration settings from when it was made. v1 hid the ride on the lock
+// screen (and with it the button), and its no-vibration channel didn't vibrate at all.
+const val CH_BUZZ = "ext.wakemeup.buzz.v2"
+const val CH_STILL = "ext.wakemeup.still.v2"
 // Channels of the test builds under earlier names, removed so they don't linger in Kav's notification settings.
-val OLD_CHANNELS = listOf("ext.gettingoffhere.buzz.v2", "ext.gettingoffhere.still.v2", "ext.gettingoffhere.buzz",
+val OLD_CHANNELS = listOf("ext.wakemeup.buzz", "ext.wakemeup.still", "ext.gettingoffhere.buzz.v2", "ext.gettingoffhere.still.v2", "ext.gettingoffhere.buzz",
     "ext.gettingoffhere.still", "ext.wakeup.buzz", "ext.wakeup.still")
 const val ALARM_RIDE = "ride"
+const val ALARM_WAIT = "wait"
 const val ALARM_TEST = "test"
+// The bus you wait for: Kav's live departures at your stop are read this often.
+const val DEPARTURES_EVERY_MS = 20_000L
+const val PREVIEW_MS = 5_000L
 const val HOLD_MS = 2_000L
 const val FLASH_MS = 450L
 const val BUZZ_MS = 350L
 val PATTERN = longArrayOf(0, 1000, 250, 1000, 250, 1000, 250)
+// With nonstop vibration off: one ordinary buzz.
+val ONCE = longArrayOf(0, 400)
 const val RED = 0xFFD32F2F.toInt()
 
 // Kav makes this class (the manifest's "native" entry) and calls start once each time Kav starts.
@@ -53,8 +66,11 @@ class Core(val kav: Kav) {
     val main = Handler(Looper.getMainLooper())
     val background: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile var prefs: Prefs = Prefs.from(kav.settings())
+    val store = app.getSharedPreferences("wakemeup." + kav.id().replace(Regex("[^A-Za-z0-9._-]"), "_"), Context.MODE_PRIVATE)
+    val sounds = Sounds(this)
     val ringer = Ringer(this)
     val watcher = RideWatcher(this)
+    private var cleaned = false
 
     val hebrew: Boolean get() = kav.locale() == "he"
     fun t(en: String, he: String) = if (hebrew) he else en
@@ -69,7 +85,7 @@ class Core(val kav: Kav) {
         kav.settingsScreen(settingsScreen)
         kav.onAlarm { id ->
             main.post {
-                if (id != ALARM_TEST) watcher.check()
+                if (id != ALARM_TEST) { watcher.check(); watcher.checkWaiting() }
                 else if (ringer.current?.test == false) kav.log("test skipped: a real alarm is ringing")
                 else ringer.ring(testRing())
             }
@@ -97,7 +113,22 @@ class Core(val kav: Kav) {
         true
     }
 
-    fun testRing() = Ring("test:" + System.currentTimeMillis(), t("Your stop", "התחנה שלך"), "", test = true)
+    /**
+     * This copy was switched off, updated or reloaded: stop everything it started itself, so nothing of it is left
+     * behind in Kav (its listeners, GPS, sound, its own thread). Kav doesn't do this for it.
+     */
+    fun cleanUp() {
+        if (cleaned) return
+        cleaned = true
+        ringer.stop("switched off")
+        sounds.stopPreview()
+        watcher.shutDown()
+        ringer.cleanUp()
+        try { background.shutdownNow() } catch (x: Exception) {}
+        kav.log("cleaned up: switched off or updated")
+    }
+
+    fun testRing() = Ring("test:" + System.currentTimeMillis(), t("Test alarm", "צלצול בדיקה"), "", test = true)
 
     /** The test alarm goes through Kav's own alarm, so it rings with Kav closed too. */
     fun ringTestSoon() {
@@ -116,7 +147,11 @@ class Prefs(
     val fullScreen: Boolean,
     val takeover: Boolean,
     val stopWith: String,
-    val distance: Int,
+    /** Ring this many seconds before reaching your stop (and before your ride comes, when waiting). */
+    val leadS: Int,
+    /** "Wake me": before your stop, when your line is coming, or both. */
+    val rideAlarm: Boolean,
+    val waitAlarm: Boolean,
     val giveUpMin: Int,
     val minMinutes: Int,
 ) {
@@ -126,13 +161,17 @@ class Prefs(
         fun from(json: String?): Prefs {
             val o = try { JSONObject(json ?: "{}") } catch (e: Exception) { JSONObject() }
             val way = o.optString("stop_with", "tap")
+            // A new setting in 1.1 (it replaced the "wait_alarm" switch), so everyone starts on both.
+            val wake = o.optString("wake_for", "both").let { if (it in setOf("line", "stop", "both")) it else "both" }
             return Prefs(
                 sound = o.optBoolean("sound", false),
                 vibrate = o.optBoolean("vibrate", true),
                 fullScreen = o.optBoolean("fullscreen", false),
                 takeover = o.optBoolean("takeover", false),
                 stopWith = if (way in WAYS) way else "tap",
-                distance = o.optInt("distance", 200).coerceIn(50, 1000),
+                leadS = (o.optDouble("lead", 1.0) * 60).toInt().coerceIn(30, 300),
+                rideAlarm = wake != "line",
+                waitAlarm = wake != "stop",
                 giveUpMin = o.optInt("give_up", 10).coerceIn(1, 30),
                 minMinutes = o.optInt("min_minutes", 0).coerceIn(0, 60),
             )

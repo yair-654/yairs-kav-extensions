@@ -35,14 +35,16 @@ internal class Journey(
 ) {
     val key: String = keyOf(trip)
 
-    /** Temporary, for testing: whether its steps are known (from a trip event). */
-    val knowsSteps get() = steps != null
 
-
-    /** The spot key of the wait the trip is on now, if it's on one. */
+    /** The spot key of the wait the trip is on now, if it's on one, or about to be (a trip starting at the stop). */
     fun waitingAt(): String? {
-        if (kind != Spot.WAIT) return null
-        return trip.optJSONArray("legs")?.optJSONObject(legIndex)?.let { "wait|${idOf(it)}" }
+        val leg = when (kind) {
+            Spot.WAIT -> legIndex
+            // A trip that starts at the stop: Kav's next step is the wait for the first bus, which starts now.
+            "start" -> steps?.optJSONObject(step + 1)?.takeIf { it.optString("kind") == Spot.WAIT }?.optInt("legIndex", -1) ?: -1
+            else -> -1
+        }
+        return trip.optJSONArray("legs")?.optJSONObject(leg)?.let { "wait|${idOf(it)}" }
     }
 
     /** The spot the trip is on now, if it's one. */
@@ -117,8 +119,11 @@ internal class Journey(
          * A wait counts from when the trip reached it (reached, in seconds) until the bus leaves, by its live time when
          * Kav has one: Kav plans the walk to reach the stop just before the bus, and the rider may be there long before.
          * A wait not reached yet counts as planned.
+         *
+         * With one per trip, a spot that already showed its hero (locked) stays the trip's one, even if a wait grows
+         * longer than it later: a hero never moves to another card during a trip.
          */
-        fun spots(trip: JSONObject, prefs: Prefs, memorial: Boolean, reached: (String) -> Long?): List<Spot> {
+        fun spots(trip: JSONObject, prefs: Prefs, memorial: Boolean, reached: (String) -> Long?, locked: Set<String>): List<Spot> {
             val legs = trip.optJSONArray("legs") ?: return emptyList()
             val least = if (memorial) Memorial.MIN_MINUTES else prefs.minutes
             val all = ArrayList<Spot>()
@@ -143,6 +148,7 @@ internal class Journey(
             }
             val long = all.filter { it.minutes >= least }
             if (memorial || prefs.every) return long
+            all.firstOrNull { it.key in locked }?.let { return listOf(it) }
             return listOfNotNull(long.maxByOrNull { it.minutes })
         }
 
@@ -151,13 +157,18 @@ internal class Journey(
 }
 
 /**
- * Which hero each spot gets: the spots still to come (or under way) that aren't done take the waiting heroes in order.
- * So each spot has a different hero; and one closed with ✕, or not opened before its spot was over, comes back on
- * the next one.
+ * Which hero each spot gets: a spot that already showed a hero keeps them; the other spots still to come (or under
+ * way) that aren't done take the other waiting heroes in order. So each spot has a different hero, a hero never
+ * changes on a card, and one closed with ✕, or not opened before its spot was over, comes back on the next one.
  */
 internal fun heroes(spots: List<Spot>, journey: Journey, store: Store): Map<String, Sticker> {
     val now = System.currentTimeMillis() / 1000
     val waiting = store.queue()
+    val locked = store.locked()
     val open = spots.filter { !store.done(it.key) && !journey.past(it, now) }
-    return open.zip(waiting).associate { (spot, hero) -> spot.key to hero }
+    val out = LinkedHashMap<String, Sticker>()
+    for (spot in open) locked[spot.key]?.let { id -> waiting.firstOrNull { it.id == id }?.let { out[spot.key] = it } }
+    val free = waiting.filter { hero -> out.values.none { it.id == hero.id } }
+    open.filter { it.key !in out }.zip(free).forEach { (spot, hero) -> out[spot.key] = hero }
+    return out
 }

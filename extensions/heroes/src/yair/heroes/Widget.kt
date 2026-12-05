@@ -11,9 +11,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The home screen widget (API 5): the document, and "Pay in Zuzu" while Pay with Zuzu is on. Kav draws it in its own look; each row opens one
- * of the extension's two screens in Kav (the photo, or Zuzu), since only a screen of Kav's can open the photo bright
- * and full size, or start another app.
+ * The widget for the phone's home screen (API 5), drawn by Kav in its own look: under the title, one row for each thing,
+ * like a button: "Show choger" (or Tzav 8; "Add your choger" while there's no photo), and "Pay in Zuzu" while Pay with
+ * Zuzu is on, the photo first. Kav fits as many rows as the widget's height allows (40 dp each, under its title), so
+ * where a launcher's two cells are too short for both, the rider makes it a cell taller. Each opens one of the extension's two screens in Kav (the
+ * photo, or Zuzu), since only a screen of Kav's can show the photo bright and full size, or start another app.
  */
 internal class Widget(
     private val kav: Kav,
@@ -28,16 +30,18 @@ internal class Widget(
         kav.widget(ID, object : Kav.Widget {
             override fun content(args: String): String {
                 val t = Texts.of(kav)
+                val photo = store.hasPhoto()
+                val document = if (photo) JSONObject().put("page", "document") else JSONObject().put("settings", true)
                 val rows = JSONArray()
-                rows.put(
-                    if (store.hasPhoto()) row(t.showDocument(config.tzav8), "check", JSONObject().put("page", "document"))
-                    else row(t.addDocument(config.tzav8), "plus", JSONObject().put("settings", true))
-                )
-                if (config.zuzu) rows.put(row(t.payInZuzu, "bus", JSONObject().put("page", "zuzu")))
+                rows.put(JSONObject()
+                    .put("title", if (photo) t.showDocument(config.tzav8, config.docChosen) else t.addDocument(config.tzav8, config.docChosen))
+                    .put("icon", if (photo) "check" else "plus")
+                    .put("action", document))
+                if (config.zuzu) rows.put(JSONObject().put("title", t.payInZuzu).put("icon", "bus").put("action", JSONObject().put("page", "zuzu")))
                 return JSONObject()
-                    .put("title", "")
+                    .put("title", t.name)
                     .put("rows", rows)
-                    .put("action", JSONObject().put("settings", true))
+                    .put("action", document)
                     .toString()
             }
         })
@@ -47,9 +51,6 @@ internal class Widget(
     fun refresh() {
         try { kav.refreshWidget(ID) } catch (e: Exception) { kav.log("Widget: couldn't refresh: ${e.javaClass.simpleName}") }
     }
-
-    private fun row(title: String, icon: String, action: JSONObject) =
-        JSONObject().put("title", title).put("icon", icon).put("action", action)
 }
 
 /** The extension's two screens, opened by the widget. Kav shows each under its own header, with Back. */
@@ -74,9 +75,10 @@ internal class Screens(
         }
         val image = ZoomImageView(c)
         frame.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        var before: Viewer.Before? = null
         frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                v.context.activity()?.window?.let { Viewer.brighten(it) }
+                before = v.context.activity()?.window?.let { Viewer.brighten(it) }
                 val metrics = v.resources.displayMetrics
                 val maxSide = maxOf(metrics.widthPixels, metrics.heightPixels) * 2
                 Thread {
@@ -89,7 +91,9 @@ internal class Screens(
             }
 
             override fun onViewDetachedFromWindow(v: View) {
-                v.context.activity()?.window?.let { Viewer.restore(it) }
+                val was = before
+                if (was != null) v.context.activity()?.window?.let { Viewer.restore(it, was) }
+                before = null
                 image.setImageDrawable(null)
             }
         })

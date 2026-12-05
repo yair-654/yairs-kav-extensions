@@ -11,7 +11,8 @@ import org.json.JSONObject
  * or a run from the search's start still makes its first bus, by the bus's live time when Kav has one.
  *
  * Rush only says what it found (the chip); its routes go first in the results only after the rider taps the chip, for
- * that one search. Kav's New route from here on a trip that came from a run looks for runs too.
+ * that one search. Kav's New route from here on a trip that came from a run looks for runs too, from where Kav plans it:
+ * on a bus or train, the stop the rider gets off at, as they get there; never from where the phone is on board.
  */
 internal class Search(
     private val kav: Kav, private val settings: Settings, private val texts: Texts, private val runs: Runs, private val refresh: () -> Unit,
@@ -35,7 +36,14 @@ internal class Search(
     /** Kav's planner's answer for a search, kept a minute so tapping the chip doesn't ask again. */
     @Volatile private var cached: Pair<String, Pair<Long, List<JSONObject>>>? = null
 
-    @Volatile var lastSettings = "fnnt"; private set
+    /**
+     * The rider's planner settings in Kav (pace, walking, changes, time at the stop), as its last search had them:
+     * Kav's usual until a search tells them.
+     */
+    @Volatile var lastSettings = "nnnn"; private set
+
+    /** Whether the rider is on a bus or train now, as Kav's trip events last said (Changes tells it). */
+    @Volatile var riding: () -> Boolean = { false }
 
     /** When Kav's best route you can make gets there, in the last search looked at. */
     @Volatile private var lastBest = Long.MAX_VALUE
@@ -84,7 +92,7 @@ internal class Search(
         if (q.optLong("at") != 0L || q.optString("way") != "d" || !settings.inResults) {
             status = null; refresh(); return "[]"
         }
-        val found = try { find(q, kavRoutes, key, Runs.now(), cache = true) } catch (e: Exception) {
+        val found = try { find(q, kavRoutes, key, Runs.now(), cache = true, startS = RunMath.START_S) } catch (e: Exception) {
             kav.log("Rush: couldn't look for runs: ${e.javaClass.simpleName}")
             emptyList()
         }
@@ -101,12 +109,17 @@ internal class Search(
     /** Kav's New route from here: on a trip that came from a run, the new route may be one too. */
     private fun replan(q: JSONObject, kavRoutes: JSONArray, trip: JSONObject?): String {
         val legs = Routes.legs(trip?.optJSONObject("trip"))
-        if (!runs.any(legs)) return "[]"
-        // From where the trip goes on, and when: the stop it changes at, or where the rider is now.
-        val from = maxOf(Runs.now(), q.optLong("at"))
-        val best = try { find(q, kavRoutes, keyOf(q), from, cache = false).firstOrNull() } catch (e: Exception) { null } ?: return "[]"
+        if (!runs.any(legs)) { kav.log("Rush: new route from here: the trip had no run of Rush's, nothing added"); return "[]" }
+        // From where the trip goes on, and when: the stop it changes at as the bus gets there (at), or where the rider
+        // is now (no at). On board, "where the rider is now" is a moving bus: no run starts there.
+        val at = q.optLong("at")
+        if (at == 0L && riding()) { kav.log("Rush: new route from here: planned from where the phone is on board, no run added"); return "[]" }
+        val from = maxOf(Runs.now(), at)
+        val startS = if (at > 0) RunMath.OFF_BUS_S else RunMath.START_S
+        kav.log("Rush: new route from here, from ${if (at > 0) "the stop gotten off at, at ${texts.clock(at)}" else "where you are"}")
+        val best = try { find(q, kavRoutes, keyOf(q), from, cache = false, startS = startS).firstOrNull() } catch (e: Exception) { null } ?: return "[]"
         val kavFirst = kavRoutes.optJSONObject(0)?.optLong("arr") ?: Long.MAX_VALUE
-        if (kavFirst - best.arr < settings.savesSeconds) return "[]"
+        if (kavFirst - best.arr < settings.savesSeconds) { kav.log("Rush: new route from here: the run saves too little"); return "[]" }
         runs.put(best.key, best.run)
         return JSONArray().put(JSONObject().put("ref", best.ref).put("start", best.start).put("walks", JSONArray(best.walks))).toString()
     }
@@ -115,7 +128,7 @@ internal class Search(
      * The runs worth it for this search, soonest first, at most [MOST]. Writes in Rush's log how Kav's own routes were
      * read and what became of each route the planner gave, bus by bus, then a summary.
      */
-    private fun find(q: JSONObject, kavRoutes: JSONArray, key: String, now: Long, cache: Boolean): List<Found> {
+    private fun find(q: JSONObject, kavRoutes: JSONArray, key: String, now: Long, cache: Boolean, startS: Int): List<Found> {
         val letters = q.optString("settings").takeIf { it.length == 4 } ?: "nnnn"
         val routes = (if (cache) cached?.takeIf { (k, v) -> k == key && now - v.first < CACHE_S }?.second?.second else null)
             ?: planned(q.getJSONArray("from"), q.getJSONArray("to"), now, letters, q.optJSONArray("modes"))
@@ -154,28 +167,30 @@ internal class Search(
             val approach = Routes.approach(legs, ride)
             if (approach == null) { why.atStop++; say("starts right at the stop"); continue }
             val metres = approach.metres(legs)
+            val distance = approach.effective(legs)
             val crossings = RunMath.crossings(approach.turns(legs), metres)
-            if (metres > maxOf(speeds.jogMetres, speeds.runMetres)) {
-                why.far++; say("$metres m is more than you jog (${speeds.jogMetres} m) or run (${speeds.runMetres} m)"); continue
+            val station = approach.insideSeconds(legs).takeIf { it > 0 }?.let { " (with ${it} s inside a station, run as $distance m)" }.orEmpty()
+            if (distance > maxOf(speeds.jogMetres, speeds.runMetres)) {
+                why.far++; say("$distance m$station is more than you jog (${speeds.jogMetres} m) or run (${speeds.runMetres} m)"); continue
             }
-            val choice = RunMath.choose(metres, crossings, now, board, speeds, tightOk, RunMath.START_S)
+            val choice = RunMath.choose(distance, crossings, now, board, speeds, tightOk, startS)
             if (choice == null) {
                 why.missed++
-                val jog = RunMath.seconds(metres, speeds.jogKmh, crossings, RunMath.START_S)
-                val run = RunMath.seconds(metres, maxOf(speeds.runKmh, speeds.jogKmh + RunMath.RUN_OVER_JOG_KMH), crossings, RunMath.START_S)
-                say("can't be made: ${board - now} s until it leaves; jog ${jog} s" + (if (metres > speeds.jogMetres) " (too far)" else "") +
-                    ", run ${run} s" + (if (metres > speeds.runMetres) " (too far)" else "") +
+                val jog = RunMath.seconds(distance, speeds.jogKmh, crossings, startS)
+                val run = RunMath.seconds(distance, maxOf(speeds.runKmh, speeds.jogKmh + RunMath.RUN_OVER_JOG_KMH), crossings, startS)
+                say("can't be made: ${board - now} s until it leaves$station; jog ${jog} s" + (if (distance > speeds.jogMetres) " (too far)" else "") +
+                    ", run ${run} s" + (if (distance > speeds.runMetres) " (too far)" else "") +
                     ", $crossings crossings; at least ${RunMath.MIN_SPARE_S} s to spare needed" +
                     if (!tightOk) ", ${RunMath.TIGHT_S} s unless tight runs are on" else "")
                 continue
             }
             val arr = route.optLong("arr")
-            val how = "${choice.kind.name.lowercase()} ${choice.seconds} s, ${choice.spare} s to spare, there at ${texts.clock(arr)}"
+            val how = "${choice.kind.name.lowercase()} ${choice.seconds} s$station, ${choice.spare} s to spare, there at ${texts.clock(arr)}"
             if (bestKav - arr < saves) {
                 why.small++
                 say("$how: not worth it, ${(bestKav - arr) / 60} min sooner than Kav's best, ${saves / 60} min needed"); continue
             }
-            val walks = RunMath.share(choice.seconds, approach.walkMetres(legs), RunMath.START_S)
+            val walks = RunMath.share(choice.seconds, approach.walkMetres(legs), startS)
             say("$how: ${(bestKav - arr) / 60} min sooner")
             out.add(Found(ref, now, walks, arr, runs.key(trip, walks.sum()), Runs.Run(choice.kind, metres, choice.seconds, choice.spare, board, now)))
         }

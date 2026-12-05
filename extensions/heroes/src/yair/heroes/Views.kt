@@ -21,11 +21,11 @@ internal class Views(
 
     /**
      * Home's card, in Kav's own look: rows like Kav's "Pay for a ride", inside the frame Kav draws with the extension's
-     * name. "Pay in Zuzu" while Pay with Zuzu is on; the document while its Home button is on; once after the update to
-     * 2.0, a row saying the settings went back to their defaults. No card at all when there's nothing to show.
+     * name. The document while its Home button is on, and once after an update that reset a setting, a note. No card
+     * at all when there's nothing to show. Paying isn't here: Kav's own scan button on Home opens the rider's way to
+     * pay, Zuzu included when Pay with Zuzu is on.
      */
     fun homeCard(c: Context): View? {
-        c.activity()?.let { stayAwake.checkMute(it) }
         val t = Texts.of(kav)
         val rows = column(c)
         fun add(row: View) {
@@ -33,11 +33,10 @@ internal class Views(
             rows.addView(row)
         }
         if (store.showUpdateNotice) add(settingsRow(c, "info", t.updatedTitle, t.updatedText))
-        if (config.zuzu) add(ui.row(c, "bus", t.payInZuzu, null) { Zuzu.open(c) })
         if (config.docHome) {
             add(
-                if (store.hasPhoto()) ui.row(c, "check", t.showDocument(config.tzav8), null) { Viewer.show(c, store.photo, t) }
-                else settingsRow(c, "plus", t.addDocument(config.tzav8), null)
+                if (store.hasPhoto()) ui.row(c, "check", t.showDocument(config.tzav8, config.docChosen), null) { Viewer.show(c, store.photo, t) }
+                else settingsRow(c, "plus", t.addDocument(config.tzav8, config.docChosen), null)
             )
         }
         return if (rows.childCount == 0) null else rows

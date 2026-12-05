@@ -44,6 +44,11 @@ internal object Routes {
      */
     class Approach(val walks: List<Int>, val ride: Int) {
         fun metres(legs: List<JSONObject>) = walks.sumOf { legs[it].optInt("metres") }
+        /** Its metres outside stations, and the seconds of stations' own time inside them (Kav 5.3 and newer). */
+        fun outsideMetres(legs: List<JSONObject>) = walks.sumOf { (legs[it].optInt("metres") - legs[it].optInt("insideMetres")).coerceAtLeast(0) }
+        fun insideSeconds(legs: List<JSONObject>) = walks.sumOf { legs[it].optInt("insideSeconds") }
+        /** Its distance for running it: RunMath.effective. */
+        fun effective(legs: List<JSONObject>) = RunMath.effective(outsideMetres(legs), insideSeconds(legs))
         fun seconds(legs: List<JSONObject>) = walks.sumOf { seconds(legs[it]) }
         fun turns(legs: List<JSONObject>): List<String> = walks.flatMap { w ->
             val a = legs[w].optJSONArray("turns") ?: JSONArray()

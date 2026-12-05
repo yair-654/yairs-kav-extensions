@@ -35,6 +35,7 @@ class SettingsScreen(private val ext: WeatherExtension, private val c: Context) 
 
     fun view(): View {
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        ext.direct(box)
         box.addView(ui.header(c, t("What to warn about first", "על מה להזהיר קודם")))
         box.addView(TextView(c).apply {
             text = t("Search results name the first of these expected on your trip. Drag to reorder.",

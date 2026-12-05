@@ -71,8 +71,9 @@ internal class Views(
     /** In the footer of a route's card in the results. */
     fun routeLine(c: Context, about: String): View? {
         val legs = Routes.legs(JSONObject(about).optJSONObject("trip"))
-        val run = runs.on(legs, Routes.firstRide(legs)) ?: return null
-        val spare = run.spareNow() ?: return null
+        val ride = Routes.firstRide(legs)
+        val run = runs.on(legs, ride) ?: return null
+        val spare = spare(legs, ride, Routes.approach(legs, ride) ?: return null, run) ?: return null
         return line(c, texts.runLine(run, spare), run, "subhead")
     }
 
@@ -86,8 +87,21 @@ internal class Views(
         val approach = Routes.approach(legs, ride) ?: return null
         if (approach.walks.firstOrNull() != index) return null
         val run = runs.on(legs, ride) ?: return null
-        val spare = run.spareNow() ?: return null
+        val spare = spare(legs, ride, approach, run) ?: return null
         return line(c, texts.runLine(run, spare), run, "body")
+    }
+
+    /**
+     * The time to spare on a run to the ride at [ride], by live times: its bus's live departure, less the run, from now
+     * or, at a transfer, from when the rider gets off the ride before (Kav's own estimate while they're on it), so it
+     * doesn't shrink while they're still riding. Null once it no longer makes the bus.
+     */
+    private fun spare(legs: List<JSONObject>, ride: Int, approach: Routes.Approach, run: Runs.Run): Int? {
+        var before = approach.walks.first() - 1
+        while (before >= 0 && Routes.kind(legs[before]) == "wait") before--
+        val now = Runs.now()
+        val setOff = if (before >= 0 && Routes.kind(legs[before]) == "ride") maxOf(now, changes.getOffAt(legs, before)) else now
+        return (Routes.boards(legs[ride]) - setOff - run.seconds).toInt().takeIf { it >= RunMath.MIN_SPARE_S }
     }
 
     /** Above a step's card in the step-by-step guide: a run on its walk, and Rush's offer at a change. */
@@ -96,8 +110,11 @@ internal class Views(
         val legs = Routes.legs(a.optJSONObject("trip"))
         val step = a.optInt("step", -1)
         val views = ArrayList<View>()
-        Routes.walkSteps(legs).getOrNull(step)?.takeIf { it >= 0 }?.let { ride -> runs.on(legs, ride) }?.let { run ->
-            views.add(ui.card(c, line(c, texts.guideLine(run), run, "subhead", padded = false)))
+        Routes.walkSteps(legs).getOrNull(step)?.takeIf { it >= 0 }?.let { ride ->
+            val run = runs.on(legs, ride) ?: return@let
+            val approach = Routes.approach(legs, ride) ?: return@let
+            val spare = spare(legs, ride, approach, run) ?: return@let
+            views.add(ui.card(c, line(c, texts.guideLine(run, spare), run, "subhead", padded = false)))
         }
         if (a.optInt("current", -1) == step) changes.offerCard(c)?.let(views::add)
         return when (views.size) {
@@ -113,21 +130,31 @@ internal class Views(
         }
     }
 
-    /** Under Kav's "This connection won't work": a run that still makes the change, when there is one. */
+    /**
+     * Under Kav's "This connection won't work": a run that still makes the change, when there is one, in a box of its own
+     * set like Kav's warning above it (the same margins), with Rush's name on top.
+     */
     fun problem(c: Context, about: String): View? {
         val a = JSONObject(about)
         changes.problemShown(a.optString("key"))
         if (a.optString("reason") != "late_change") return null
-        val legs = Routes.legs(a.optJSONObject("trip"))
-        val still = changes.stillMake(legs, a.optString("key")) ?: return null
-        return ui.card(c, line(c, still.first, still.second, "subhead", padded = false))
+        val still = changes.stillMake(a) ?: return null
+        val content = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(ui.row(c, "walk", texts.name, null, null))
+        content.addView(line(c, still.first, still.second, "subhead", padded = false))
+        return LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            val g = px(c, "gap4")
+            setPaddingRelative(g, 0, g, 0)
+            addView(ui.card(c, content), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     private fun line(c: Context, text: String, run: Runs.Run, style: String, padded: Boolean = true): View =
-        line(c, text, if (run.kind == RunMath.Kind.JOG) "problem" else "critical", style, padded)
+        line(c, text, run.kind, style, padded)
 
-    fun line(c: Context, text: String, run: RunMath.Kind, style: String, padded: Boolean = true): View =
-        line(c, text, if (run == RunMath.Kind.JOG) "problem" else "critical", style, padded)
+    private fun line(c: Context, text: String, kind: RunMath.Kind, style: String, padded: Boolean = true): View =
+        line(c, text, when (kind) { RunMath.Kind.WALK -> "text"; RunMath.Kind.JOG -> "problem"; RunMath.Kind.RUN -> "critical" }, style, padded)
 
     private fun line(c: Context, text: String, colour: String, style: String, padded: Boolean): View = TextView(c).apply {
         this.text = text

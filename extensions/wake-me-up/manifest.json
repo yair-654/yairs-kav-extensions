@@ -3,12 +3,12 @@
   "name": "wake-me-up",
   "displayName": "Wake Me Up",
   "displayNameHe": "תעיר אותי",
-  "version": "1.0.0",
-  "release": 1,
-  "minKav": 48,
+  "version": "1.1.0",
+  "release": 2,
+  "minKav": 54,
   "api": 5,
-  "description": "A loud alarm right when you have to get off. On every ride of a trip you start in Kav, it rings as you reach your stop, and you choose how: sound, nonstop vibration, filling the screen, opening over other apps. To start, turn on “Follow your trips” on its page.",
-  "descriptionHe": "התראה חזקה בדיוק כשצריך לרדת. בכל נסיעה במסלול שהתחלתם ב-Kav, היא מצלצלת כשמגיעים לתחנה, ואתם בוחרים איך: צלצול, רטט בלי הפסקה, מילוי כל המסך, פתיחה מעל אפליקציות אחרות. כדי להתחיל, הפעילו את „מעקב אחרי הנסיעות שלכם” בעמוד שלו.",
+  "description": "A loud alarm right when you have to get off. On every ride of a trip you start in Kav, it rings as you reach your stop, and you choose how: sound, nonstop vibration, filling the screen, opening over other apps. To start, turn on \"Follow your trips\" on its page.",
+  "descriptionHe": "התראה חזקה בדיוק כשצריך לרדת. בכל נסיעה במסלול שהתחלתם ב-Kav, היא מצלצלת כשמגיעים לתחנה, ואתם בוחרים איך: צלצול, רטט בלי הפסקה, מילוי כל המסך, פתיחה מעל אפליקציות אחרות. כדי להתחיל, הפעילו את \"מעקב אחרי הנסיעות שלכם\" בעמוד שלו.",
   "icon": "icon.png",
   "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
   "native": {
@@ -32,22 +32,68 @@
   ],
   "settings": [
     {
-      "key": "sound",
-      "type": "toggle",
+      "key": "wake_for",
+      "type": "choice",
       "label": {
-        "en": "Alarm sound (follows your alarm volume)",
-        "he": "צלצול (לפי עוצמת השעון המעורר)"
+        "en": "Wake me",
+        "he": "להעיר אותי"
       },
-      "default": false
+      "default": "both",
+      "options": [
+        {
+          "value": "line",
+          "label": {
+            "en": "When my line is coming",
+            "he": "כשהקו שלי מתקרב"
+          }
+        },
+        {
+          "value": "stop",
+          "label": {
+            "en": "Before my stop",
+            "he": "לפני התחנה שלי"
+          }
+        },
+        {
+          "value": "both",
+          "label": {
+            "en": "Both",
+            "he": "בשני המקרים"
+          }
+        }
+      ]
     },
     {
-      "key": "vibrate",
-      "type": "toggle",
+      "key": "lead",
+      "type": "number",
       "label": {
-        "en": "Nonstop vibration",
-        "he": "רטט בלי הפסקה"
+        "en": "How early to wake me",
+        "he": "כמה זמן מראש להעיר אותי"
       },
-      "default": true
+      "min": 0.5,
+      "max": 5,
+      "step": 0.5,
+      "default": 1,
+      "unit": {
+        "en": "min",
+        "he": "דק׳"
+      }
+    },
+    {
+      "key": "min_minutes",
+      "type": "number",
+      "label": {
+        "en": "Only rides of at least",
+        "he": "רק בנסיעות של לפחות"
+      },
+      "min": 0,
+      "max": 60,
+      "step": 1,
+      "default": 0,
+      "unit": {
+        "en": "min",
+        "he": "דק׳"
+      }
     },
     {
       "key": "takeover",
@@ -100,22 +146,6 @@
       ]
     },
     {
-      "key": "distance",
-      "type": "number",
-      "label": {
-        "en": "Ring this close to the stop",
-        "he": "לצלצל במרחק הזה מהתחנה"
-      },
-      "min": 50,
-      "max": 1000,
-      "step": 50,
-      "default": 200,
-      "unit": {
-        "en": "m",
-        "he": "מ׳"
-      }
-    },
-    {
       "key": "give_up",
       "type": "number",
       "label": {
@@ -132,20 +162,22 @@
       }
     },
     {
-      "key": "min_minutes",
-      "type": "number",
+      "key": "vibrate",
+      "type": "toggle",
       "label": {
-        "en": "Only rides of at least",
-        "he": "רק בנסיעות של לפחות"
+        "en": "Nonstop vibration",
+        "he": "רטט בלי הפסקה"
       },
-      "min": 0,
-      "max": 60,
-      "step": 1,
-      "default": 0,
-      "unit": {
-        "en": "min",
-        "he": "דק׳"
-      }
+      "default": true
+    },
+    {
+      "key": "sound",
+      "type": "toggle",
+      "label": {
+        "en": "Alarm sound (follows alarm volume)",
+        "he": "צלצול (לפי עוצמת השעון המעורר)"
+      },
+      "default": false
     }
   ],
   "reasons": {

@@ -2,7 +2,6 @@ package yair.bestseat
 
 import android.os.Handler
 import android.os.Looper
-import android.widget.LinearLayout
 import kav.kavapp.api.Kav
 import kav.kavapp.api.KavExtension
 import org.json.JSONObject
@@ -36,7 +35,7 @@ class BestSeat : KavExtension {
                 val where = if (part == "nav.wait.details") "Wait for card, leg ${a.optInt("index")}, option ${a.optInt("option")}"
                     else "Ride card, leg ${a.optInt("index")}"
                 val worked = rides.answer(leg, where) ?: return@Card null
-                val words = Texts(kav.locale() == "he").line(worked.answer, worked.want) ?: return@Card null
+                val words = Texts(kav.locale() == "he").line(worked.answer, worked.want, worked.mode) ?: return@Card null
                 Look.line(c, kav.ui(), words)
             } catch (e: Exception) {
                 kav.log("Line: ${e.javaClass.simpleName}: ${e.message}")
@@ -54,12 +53,7 @@ class BestSeat : KavExtension {
 
         kav.settingsScreen(Kav.Screen { c, _ ->
             val t = Texts(kav.locale() == "he")
-            val ui = kav.ui()
-            LinearLayout(c).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(ui.header(c, t.howHeader))
-                for (p in t.how) addView(Look.explain(c, ui, p))
-            }
+            Look.howItWorks(c, kav.ui(), t.howHeader, t.how)
         })
 
         prefs.onChange { redraw() }

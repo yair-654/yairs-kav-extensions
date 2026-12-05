@@ -1,7 +1,6 @@
 package yair.wakemeup
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -13,20 +12,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.max
 
-/** A ride you're on: where you get off, and when Kav thinks you get there (seconds since 1970). */
+/** A ride you're on: where you get off, its road, and when Kav thinks you get there (seconds since 1970). */
 class Target(
     val key: String,
     val stopName: String,
     val line: String,
     val lat: Double,
     val lon: Double,
+    val road: Road?,
     var arrives: Long,
 ) {
     /** Kav's navigation moved on from this ride. Kav does that as the phone reaches the stop, before you're off. */
     var kavPast = false
-    var seenFar = false
+    /** How far along the road you are, and when it was measured (for your speed). */
+    var along: Double? = null
+    val track = ArrayDeque<Pair<Long, Double>>()
+    var closeOnRoad = false
     var nearest = Float.MAX_VALUE
     var nearestAt = 0L
     var slowSince = 0L
@@ -36,43 +38,66 @@ class Target(
     var skip = false
 }
 
+/** The ride you wait for, when "Wake me" includes your line coming. */
+class Waiting(
+    val key: String,
+    val stopRef: String?,
+    val stopName: String,
+    val line: String,
+    val planned: Long,
+    var live: Long,
+) {
+    var askedAt = 0L
+}
+
 /**
- * Follows the trip Kav tells it about, and rings once for each ride.
+ * Follows the trip Kav tells it about, and rings once for each ride, the set time before your stop.
  *
- * With GPS: when you're within the set distance of your stop; right after you passed it (its pin off the road); or when
- * Kav's navigation reaches the stop first. Not if you already got off by yourself. No clock backstop, so traffic
- * can't make it ring early.
- * Without GPS (none, stale or rough, as underground): from 20 s before Kav's live arrival time until 3 minutes after
- * it, and never later.
+ * How long until your stop, as accurately as it can know:
+ *  - Kav's own estimate of when this ride gets to your stop (Kav 5.3's step "alightAt": by the bus you're on and where
+ *    you are on its road), told again each time it moves a minute (the "alight" event). Later parts of the trip don't
+ *    change it. Without it (it shouldn't happen on Kav 5.3), the ride's live time, else the timetable.
+ *  - Checked against your own progress: how far you still have along the ride's real road (its "shape") and how fast
+ *    you actually moved along it over the last minute. If Kav says it's time but you're still far and slow (a jam), it
+ *    waits; if you're moving faster than Kav thinks, it rings by your progress.
+ *  - At the stop by road, or when Kav's navigation reaches the stop first: at once.
+ *  - With no GPS on the road (none, stale, rough, underground): by Kav's time alone, and never more than 3 minutes late.
  *
- * It stops the way you chose, after the time limit, when you board the next ride, or when you end the trip. Kav moving
- * its navigation on doesn't stop it: Kav does that while the bus is still at the stop.
+ * It stops the way you chose, after the time limit, when you board the next ride, or when you end the trip.
  *
- * A missed stop: only when it's sure you're still on board past your stop: GPS shows you came close and are now
- * 400 m past it, Kav's live data has a vehicle of the same line moving with you for a minute, and you didn't stop the
- * alarm yourself. Then it rings once more, the way you set, saying you missed it.
+ * A missed stop: only when it's sure you're still on board past your stop (GPS shows you're 400 m past it, Kav's live
+ * data has a vehicle of the same line moving with you for a minute, and you didn't stop the alarm yourself).
+ *
+ * Waiting (with "Wake me" on "When my line is coming" or "Both"): it rings the set time before your line's live
+ * departure at your stop, and stops once you board. It follows the line of the trip as Kav has it: when a connection
+ * won't work, it moves to another bus only once you take Kav's new route (a "replan" with the new trip).
  */
 class RideWatcher(private val core: Core) : LocationListener {
     private var target: Target? = null
+    private var waiting: Waiting? = null
     private var fix: Location? = null
     private var fixAt = 0L
     private var prev: Location? = null
     private var prevAt = 0L
     private var listening = false
-
-    private val store = core.app.getSharedPreferences(
-        "wakemeup." + core.kav.id().replace(Regex("[^A-Za-z0-9._-]"), "_"), Context.MODE_PRIVATE)
+    private val store get() = core.store
 
     /** Whether Kav ever told it about a trip: then the rider allowed following trips. */
     val followSeen: Boolean get() = store.getBoolean("followSeen", false)
 
     private val tick = object : Runnable {
         override fun run() {
-            // Switched off: Kav doesn't tell, it just stops calling. Stop watching (and with it, GPS).
-            if (!core.alive()) { core.ringer.stop("switched off"); shutDown(); return }
+            // Switched off: Kav doesn't tell, it just stops calling. Clean up everything this copy started.
+            if (!core.alive()) { core.cleanUp(); return }
             check()
-            if (target != null) core.main.postDelayed(this, TICK_MS)
+            checkWaiting()
+            if (target != null || waiting != null) core.main.postDelayed(this, TICK_MS)
         }
+    }
+
+    private fun ticking() {
+        core.main.removeCallbacks(tick)
+        core.main.postDelayed(tick, TICK_MS)
     }
 
     fun onTrip(event: String) {
@@ -80,16 +105,21 @@ class RideWatcher(private val core: Core) : LocationListener {
         if (!followSeen) store.edit().putBoolean("followSeen", true).apply()
         val kind = e.optString("event")
         if (kind == "end") {
+            stopWaiting("trip ended")
             // Ended by the rider: they're awake. Arrived: Kav reached the destination, maybe with you still on board.
             if (e.optString("reason") == "ended") release("trip ended") else kavMovedOn()
             return
         }
         val trip = e.optJSONObject("trip") ?: return
         val step = e.optJSONObject("step") ?: return
-        if (step.optString("kind") != "ride") { kavMovedOn(); return }
-
+        val stepKind = step.optString("kind")
         val index = step.optInt("legIndex", -1)
-        val leg = step.optJSONObject("leg") ?: trip.optJSONArray("legs")?.optJSONObject(index) ?: return
+        val leg = step.optJSONObject("leg") ?: trip.optJSONArray("legs")?.optJSONObject(index)
+
+        if (stepKind == "wait" && leg != null) { onWait(leg, e, step); return }
+        stopWaiting(if (stepKind == "ride") "boarded" else "moved on")
+        if (stepKind != "ride" || leg == null) { kavMovedOn(); return }
+
         val to = leg.optJSONObject("to") ?: return
         val lat = to.optDouble("lat", 0.0)
         val lon = to.optDouble("lon", 0.0)
@@ -98,28 +128,34 @@ class RideWatcher(private val core: Core) : LocationListener {
         val name = text(to, "name") ?: place ?: ""
         val where = text(to, "stop") ?: String.format(Locale.ROOT, "%.5f,%.5f", lat, lon)
         val key = "$where|$line|${leg.optLong("dep", 0)}"
+        // "Wake me" is only for your line: nothing to watch on board. A new ride still stops the last one's alarm.
+        if (!core.prefs.rideAlarm) {
+            if (target?.key != key) release("next ride")
+            return
+        }
 
         var t = target
         if (t == null || t.key != key) {
             // A new ride: you got off the last one, so its alarm stops.
             release("next ride")
-            t = Target(key, name, line, lat, lon, 0)
+            t = Target(key, name, line, lat, lon, Road.of(leg.optString("shape")), 0)
             val minutes = core.prefs.minMinutes
             val planned = leg.optLong("arr", 0) - leg.optLong("dep", 0)
             t.skip = minutes > 0 && planned in 1 until minutes * 60L
             target = t
             if (t.skip) core.kav.log("not watching: a ${planned / 60} min ride, under $minutes min")
             else {
+                if (t.road == null) core.kav.log("no road for this ride: by Kav's time only")
                 listen()
-                core.main.postDelayed(tick, TICK_MS)
+                ticking()
             }
         }
         if (t.skip) return
         t.kavPast = false
-        t.arrives = estimate(trip, leg, e)
+        t.arrives = estimate(leg, step)
         if (!fired(key) && t.arrives > 0) {
-            // Wakes Kav at the arrival time even if Android put it to sleep.
-            try { core.kav.alarm(ALARM_RIDE, (t.arrives - EARLY_S) * 1000) } catch (x: Exception) { core.kav.log("alarm: ${x.message}") }
+            // Wakes Kav in time even if Android put it to sleep.
+            try { core.kav.alarm(ALARM_RIDE, (t.arrives - core.prefs.leadS) * 1000) } catch (x: Exception) { core.kav.log("alarm: ${x.message}") }
         }
         check()
     }
@@ -130,9 +166,9 @@ class RideWatcher(private val core: Core) : LocationListener {
         if (t.kavPast) return
         t.kavPast = true
         if (!fired(t.key)) {
-            // Kav saw the phone reach the stop before it rang (a small distance, a jumpy fix): ring now, while the bus is there.
-            val m = metresNow(t)
-            if (m != null && m <= max(core.prefs.distance, 150).toFloat() && slowFor(t) < 20_000L) fire(t, "Kav reached the stop")
+            // Kav saw the phone reach the stop before it rang: ring now, while the bus is there.
+            val m = straightNow(t)
+            if ((m == null || m <= 150f) && slowFor(t) < 20_000L) fire(t, "Kav reached the stop")
         }
         check()
     }
@@ -145,17 +181,15 @@ class RideWatcher(private val core: Core) : LocationListener {
         val ringingKey = core.ringer.current?.key
         val ringing = ringingKey == t.key || ringingKey == missedKey(t)
 
-        val metres = metresNow(t)
-        val near = core.prefs.distance
-        if (metres != null) {
-            if (metres > near + 100) t.seenFar = true
-            if (metres < t.nearest) { t.nearest = metres; t.nearestAt = nowMs }
-        }
+        val straight = straightNow(t)
+        if (straight != null && straight < t.nearest) { t.nearest = straight; t.nearestAt = nowMs }
+        val left = roadLeft(t, nowMs)
         trackSlow(t)
 
         // While it rings, it stops only the rider's way, at the time limit, at the next ride or when the trip ends.
-        // (No "got off" guess: Kav's live bus positions lag 25-60 s, so the bus still looked next to you.)
         if (ringing) return
+        // "Wake me" changed to only your line during the ride: stop watching it.
+        if (!core.prefs.rideAlarm) { release(null); return }
         if (t.arrives > 0 && now > t.arrives + FORGET_S) { release(null); return }
 
         if (fired(t.key)) {
@@ -164,40 +198,155 @@ class RideWatcher(private val core: Core) : LocationListener {
                 unlisten()
                 if (t.kavPast) release(null)
             } else {
-                watchMissed(t, metres)
+                watchMissed(t, straight)
             }
             return
         }
 
         // Got off by themselves before it rang (Kav woke late, say): stay quiet.
-        if (t.kavPast && metres != null && metres <= 300f && slowFor(t) >= 20_000L) {
+        if (t.kavPast && straight != null && straight <= 300f && slowFor(t) >= 20_000L) {
             markFired(t.key)
             core.kav.log("not ringing: already off")
             return
         }
 
-        // On a short ride that starts near the stop, distance alone would ring at once: then wait until close to arrival.
-        val soon = t.arrives > 0 && t.arrives - now <= 120
-        val byGps = metres != null && metres <= near && (t.seenFar || soon)
-        // Came close and is now going away, within 3 minutes: the stop's pin is a little off the road.
-        val passed = metres != null && t.seenFar && t.nearest <= near + 200 && metres >= t.nearest + 150 &&
-            nowMs - t.nearestAt <= LATE_S * 1000
-        val byTime = metres == null && t.arrives > 0 && now >= t.arrives - EARLY_S
-        when {
-            byGps -> fire(t, "${metres?.toInt()} m from the stop")
-            passed -> fire(t, "just passed the stop")
-            byTime && now <= t.arrives + LATE_S -> fire(t, "arrival time, no GPS")
-            byTime -> {
-                markFired(t.key)
-                core.kav.log("not ringing: more than 3 minutes late, no GPS")
+        val lead = core.prefs.leadS
+        val kavLeft = if (t.arrives > 0) t.arrives - now else null
+        if (left != null) {
+            // On the road with GPS: Kav's live time, checked against your own progress along the road.
+            val speed = speedAlong(t, nowMs)
+            val ownLeft = if (speed != null && speed >= 0.5) (left / speed).toLong() else null
+            val atStop = left <= AT_STOP_M
+            val kavSays = kavLeft != null && kavLeft <= lead
+            // Kav says it's time, unless your own progress says you're clearly still far (stuck in a jam).
+            val farBehind = ownLeft == null && speed != null && left > 300 || ownLeft != null && ownLeft > lead * 2 && left > 300
+            val ownSays = ownLeft != null && ownLeft <= lead && (speed ?: 0.0) >= 2.0
+            when {
+                atStop -> fire(t, "at the stop by road")
+                kavSays && !farBehind -> fire(t, "Kav's live time: ${kavLeft}s left, ${left.toInt()} m by road")
+                ownSays -> fire(t, "your progress: about ${ownLeft}s left, ${left.toInt()} m by road")
+                passed(t, straight, nowMs) -> fire(t, "just passed the stop")
             }
+            return
+        }
+        // No GPS on the road: Kav's live time alone, never more than 3 minutes late.
+        if (kavLeft != null && kavLeft <= lead) {
+            if (now <= t.arrives + LATE_S) fire(t, "Kav's live time, no GPS on the road")
+            else { markFired(t.key); core.kav.log("not ringing: more than 3 minutes late, no GPS") }
+            return
+        }
+        if (passed(t, straight, nowMs)) fire(t, "just passed the stop")
+    }
+
+    /** Came near the stop and now going away, within 3 minutes: the stop's pin is a little off the road. */
+    private fun passed(t: Target, straight: Float?, nowMs: Long): Boolean =
+        straight != null && t.closeOnRoad && t.nearest <= 250f && straight >= t.nearest + 150 &&
+            nowMs - t.nearestAt <= LATE_S * 1000
+
+    /** Metres left along the road to your stop, from a fresh fix on the road; null when that isn't known. */
+    private fun roadLeft(t: Target, nowMs: Long): Double? {
+        val road = t.road ?: return null
+        val f = fresh() ?: return null
+        val spot = road.locate(f.latitude, f.longitude, t.along)
+        if (spot.off > OFF_ROAD_M) return null
+        // Along the road you only go forward: a fix a little behind is noise.
+        val along = maxOf(spot.along, (t.along ?: 0.0) - 30.0)
+        t.along = along
+        t.track.addLast(fixAt to along)
+        while (t.track.size > 2 && nowMs - t.track.first().first > SPEED_WINDOW_MS + 30_000) t.track.removeFirst()
+        val left = (road.length - along).coerceAtLeast(0.0)
+        if (left <= 200) t.closeOnRoad = true
+        return left
+    }
+
+    /** Your speed along the road over about the last minute, in m/s; null until there's enough to tell. */
+    private fun speedAlong(t: Target, nowMs: Long): Double? {
+        val last = t.track.lastOrNull() ?: return null
+        val first = t.track.firstOrNull { last.first - it.first <= SPEED_WINDOW_MS } ?: return null
+        val secs = (last.first - first.first) / 1000.0
+        if (secs < 20) return null
+        return ((last.second - first.second) / secs).coerceAtLeast(0.0)
+    }
+
+    // Waiting for your ride
+
+    private fun onWait(leg: JSONObject, e: JSONObject, step: JSONObject) {
+        // Kav moved on from the last ride (at a transfer it can jump to the wait while the bus is still at the stop), so
+        // its alarm keeps going: only boarding the next ride stops it.
+        if (target != null) kavMovedOn()
+        if (!core.prefs.waitAlarm) { stopWaiting("setting off"); return }
+        val from = leg.optJSONObject("from")
+        val stopRef = from?.let { text(it, "stop") }
+        val line = text(leg, "lineNumber") ?: ""
+        val planned = leg.optLong("dep", 0)
+        val name = from?.let { text(it, "name") }
+            ?: e.optJSONArray("steps")?.optJSONObject(step.optInt("index", -1))?.let { text(it, "place") } ?: ""
+        val key = "wait|${stopRef ?: name}|$line|$planned"
+        val live = num(leg, "liveDep").takeIf { it > 0 } ?: planned
+        val w = waiting
+        if (w == null || w.key != key) {
+            stopWaiting("another ride")
+            waiting = Waiting(key, stopRef, name, line, planned, live)
+            ticking()
+        } else if (num(leg, "liveDep") > 0) {
+            w.live = live
+        }
+        val ww = waiting ?: return
+        if (!fired(ww.key) && ww.live > 0) {
+            try { core.kav.alarm(ALARM_WAIT, (ww.live - core.prefs.leadS) * 1000) } catch (x: Exception) {}
+        }
+        checkWaiting()
+    }
+
+    /** Rings the set time before your ride's live departure from your stop. */
+    fun checkWaiting() {
+        val w = waiting ?: return
+        if (!core.prefs.waitAlarm) { stopWaiting("setting off"); return }
+        if (fired(w.key)) return
+        val now = System.currentTimeMillis() / 1000
+        val nowMs = SystemClock.elapsedRealtime()
+        // Kav's live departures at the stop, as its board shows them: off the main thread, every 20 s.
+        if (w.stopRef != null && w.line.isNotBlank() && nowMs - w.askedAt >= DEPARTURES_EVERY_MS) {
+            w.askedAt = nowMs
+            val q = JSONObject().put("stop", w.stopRef).put("limit", 40).toString()
+            core.background.execute {
+                val answer = try { core.kav.departures(q) } catch (x: Exception) { null }
+                core.main.post {
+                    if (waiting !== w || answer == null) return@post
+                    val list = try { JSONArray(answer) } catch (x: Exception) { return@post }
+                    var best: JSONObject? = null
+                    for (i in 0 until list.length()) {
+                        val d = list.optJSONObject(i) ?: continue
+                        if (d.optString("line") != w.line || d.optBoolean("cancelled", false)) continue
+                        val off = abs(d.optLong("at", 0) - w.planned)
+                        if (off <= 15 * 60 && (best == null || off < abs(best.optLong("at", 0) - w.planned))) best = d
+                    }
+                    best?.let { d -> w.live = num(d, "live").takeIf { it > 0 } ?: d.optLong("at", w.live) }
+                    checkWaiting()
+                }
+            }
+        }
+        val left = w.live - now
+        if (w.live > 0 && left <= core.prefs.leadS) {
+            markFired(w.key)
+            try { core.kav.alarm(ALARM_WAIT, 0) } catch (x: Exception) {}
+            if (left < -60) { core.kav.log("not ringing: your ride already left"); return }
+            core.kav.log("ringing: line ${w.line} is coming, ${left}s by its live time")
+            core.ringer.ring(Ring(w.key, w.stopName, w.line, test = false, kind = Ring.Kind.WAIT))
         }
     }
 
+    private fun stopWaiting(why: String?) {
+        val w = waiting ?: return
+        waiting = null
+        try { core.kav.alarm(ALARM_WAIT, 0) } catch (x: Exception) {}
+        if (why != null) core.ringer.stopFor(w.key, why)
+    }
+
     /** Sure you're still riding past your stop: on the line's live vehicle, well past the stop. */
-    private fun watchMissed(t: Target, metres: Float?) {
+    private fun watchMissed(t: Target, straight: Float?) {
         val f = fresh()
-        if (t.line.isBlank() || f == null || metres == null) { t.matches = 0; return }
+        if (t.line.isBlank() || f == null || straight == null) { t.matches = 0; return }
         val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - t.askedAt < VEHICLE_EVERY_MS) return
         t.askedAt = nowMs
@@ -219,12 +368,12 @@ class RideWatcher(private val core: Core) : LocationListener {
                     }
                 }
                 t.matches = if (together) t.matches + 1 else 0
-                val now = metresNow(t)
-                val past = now != null && t.nearest <= core.prefs.distance + 200 && now >= t.nearest + MISSED_PAST_M
+                val now = straightNow(t)
+                val past = now != null && t.nearest <= 400f && now >= t.nearest + MISSED_PAST_M
                 if (t.matches >= MISSED_MATCHES && past && !fired(missedKey(t)) && !userStopped(t.key)) {
                     markFired(missedKey(t))
                     core.kav.log("missed the stop: on line ${t.line}'s vehicle, ${now?.toInt()} m past")
-                    core.ringer.ring(Ring(missedKey(t), t.stopName, t.line, test = false, missed = true))
+                    core.ringer.ring(Ring(missedKey(t), t.stopName, t.line, test = false, kind = Ring.Kind.MISSED))
                 }
             }
         }
@@ -233,6 +382,7 @@ class RideWatcher(private val core: Core) : LocationListener {
     /** Switched off or reloaded: stop watching and stop GPS. */
     fun shutDown() {
         target = null
+        waiting = null
         core.main.removeCallbacks(tick)
         unlisten()
     }
@@ -252,7 +402,7 @@ class RideWatcher(private val core: Core) : LocationListener {
     private fun release(why: String?) {
         val t = target ?: return
         target = null
-        core.main.removeCallbacks(tick)
+        if (waiting == null) core.main.removeCallbacks(tick)
         unlisten()
         try { core.kav.alarm(ALARM_RIDE, 0) } catch (x: Exception) {}
         if (why != null) {
@@ -263,16 +413,11 @@ class RideWatcher(private val core: Core) : LocationListener {
 
     private fun missedKey(t: Target) = "missed:" + t.key
 
-    /** When Kav thinks you get off this ride: its own live estimate while on board, else the ride's live time, else the timetable. */
-    private fun estimate(trip: JSONObject, leg: JSONObject, e: JSONObject): Long {
+    /** When you get off this ride: Kav's own estimate (Kav 5.3's "alightAt"), else the ride's live time, else the timetable. */
+    private fun estimate(leg: JSONObject, step: JSONObject): Long {
         val arr = leg.optLong("arr", 0)
-        val eta = num(e, "eta")
-        val tripArr = trip.optLong("arr", 0)
-        if (eta > 0 && tripArr > 0 && arr > 0) {
-            // Kav's eta is "when you get off now" plus the planned rest of the trip, so take the rest off again.
-            val est = eta - (tripArr - arr)
-            if (abs(est - arr) < 3 * 3600) return est
-        }
+        val alight = num(step, "alightAt")
+        if (alight > 0 && (arr <= 0 || abs(alight - arr) < 3 * 3600)) return alight
         val live = num(leg, "liveArr")
         return if (live > 0) live else arr
     }
@@ -292,7 +437,8 @@ class RideWatcher(private val core: Core) : LocationListener {
         return f
     }
 
-    private fun metresNow(t: Target): Float? {
+    /** Straight-line metres to the stop (for "passed" and a missed stop only; the ring itself goes by road). */
+    private fun straightNow(t: Target): Float? {
         val f = fresh() ?: return null
         if (t.lat == 0.0 && t.lon == 0.0) return null
         val out = FloatArray(1)
@@ -312,7 +458,7 @@ class RideWatcher(private val core: Core) : LocationListener {
         val ctx = core.app
         val fine = ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) { core.kav.log("no location permission: using arrival times only"); return }
+        if (!fine && !coarse) { core.kav.log("no location permission: by Kav's time only"); return }
         val lm = ctx.getSystemService(LocationManager::class.java) ?: return
         val providers = if (fine) listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
                         else listOf(LocationManager.NETWORK_PROVIDER)

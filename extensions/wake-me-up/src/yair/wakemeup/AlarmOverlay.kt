@@ -254,14 +254,18 @@ object Panel {
         val stopName = r.stopName.ifBlank { core.t("your stop", "התחנה שלך") }
 
         extra(text(core.ringer.title(r), if (big) 46f else title + 4, ink, bold = true))
-        extra(text(if (r.missed) core.t("Your stop was", "התחנה שלך הייתה") else core.t("Get off at", "יורדים בתחנה"),
+        // A test has no stop: its name is "Test alarm", so no "Get off at" above it.
+        if (!r.test) extra(text(when (r.kind) {
+            Ring.Kind.MISSED -> core.t("Your stop was", "התחנה שלך הייתה")
+            Ring.Kind.WAIT -> core.t("Board at", "עולים בתחנה")
+            Ring.Kind.RIDE -> core.t("Get off at", "יורדים בתחנה")
+        },
             if (big) 22f else body, soft))
         add(text(stopName, if (big) 34f else title, ink, bold = true))
         if (r.line.isNotBlank()) extra(text(core.t("Line ${r.line}", "קו ${r.line}"), if (big) 20f else body, soft))
-        if (r.test) extra(text(core.t("A test", "בדיקה"), body, soft))
         View(c).also { it.tag = EXTRA; col.addView(it, LinearLayout.LayoutParams(1, ((if (big) 24 else 10) * d).toInt())) }
 
-        val label = core.t("I'm getting off", "אני יורד/ת")
+        val label = core.ringer.button(r)
         when (core.prefs.stopWith) {
             "hold" -> {
                 extra(text(core.t("Hold for 2 seconds", "החזיקו 2 שניות"), body, soft))

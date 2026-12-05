@@ -55,11 +55,14 @@ internal class Story(private val kav: Kav, private val store: Store, private val
      * Read about a hero: the story over the whole screen, as from a card, so the site's page has all of it; closing it
      * leaves Kav's page it was opened on too (Kav's own Back). False when there's no view over the screen.
      */
-    fun read(c: Context, s: Sticker): Boolean {
+    fun read(c: Context, s: Sticker, closed: () -> Unit): Boolean {
         val h = host?.get()?.takeIf { it.isAttachedToWindow } ?: return false
         store.open(s, spot = null)
         picker.ensure(force = true)
-        h.show(page(h.context, s.id, onBack = { h.close() })) { @Suppress("DEPRECATION") c.activity()?.onBackPressed() }
+        h.show(page(h.context, s.id, onBack = { h.close() })) {
+            closed()
+            @Suppress("DEPRECATION") c.activity()?.onBackPressed()
+        }
         return true
     }
 

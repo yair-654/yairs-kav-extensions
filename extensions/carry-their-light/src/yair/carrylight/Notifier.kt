@@ -17,8 +17,9 @@ import kav.kavapp.api.Kav
  * on. Kav tells the extension when the trip moves to that step (Follow your trips); Kav's own alarm wakes it 2 minutes
  * later, also with Kav closed, and every later trip event checks again, so it comes on time even when Android holds
  * the alarm back. It goes out as long as the rider is still on that spot, never once they've left it; it's skipped
- * when they already saw the hero's card there, and it goes when they leave the spot or the trip ends. A tap opens the
- * hero's story in Kav (Story's view over the screen takes it).
+ * when they already saw the hero's card there (in navigation or on Home), and it goes when they leave the spot or
+ * the trip ends, so a late bus keeps it until the rider gets off. A tap opens the hero's story in Kav (Story's view
+ * over the screen takes it).
  */
 internal class Notifier(
     private val app: Context,
@@ -76,7 +77,10 @@ internal class Notifier(
         val spots = live.spots(journey)
         val spot = journey.current(spots)?.takeIf { it.key == due.spot } ?: return
         val hero = heroes(spots, journey, store)[spot.key]
-        if (hero != null && !store.wasSeen(spot.key) && live.prefs.notify) post(hero, spot)
+        if (hero != null && !store.wasSeen(spot.key) && live.prefs.notify) {
+            store.lock(spot.key, hero.id)
+            post(hero, spot)
+        }
         store.setDue(Store.Due(due.spot, due.at, posted = true))
     }
 
@@ -92,7 +96,6 @@ internal class Notifier(
                 it.putExtra(Story.EXTRA_HERO, s.id).putExtra(Story.EXTRA_SPOT, spot.key)
                 PendingIntent.getActivity(app, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             }
-            val left = spot.end * 1000 - System.currentTimeMillis()
             val words = quoted(s.quote.of(he))
             val n = Notification.Builder(app, CHANNEL)
                 .setSmallIcon(Icon.createWithBitmap(Candle.bitmap(96, Color.WHITE)))
@@ -103,7 +106,6 @@ internal class Notifier(
                 .apply {
                     open?.let { setContentIntent(it) }
                     Pictures.load(store.picture(s.id), app.dpx(64f))?.let { setLargeIcon(it) }
-                    if (left > 60_000) setTimeoutAfter(left)
                 }
                 .build()
             manager.notify(ID, n)

@@ -3,8 +3,8 @@
   "name": "weather",
   "displayName": "Weather",
   "displayNameHe": "מזג אוויר",
-  "version": "2.0.3",
-  "release": 16,
+  "version": "2.1.0",
+  "release": 17,
   "minKav": 48,
   "api": 5,
   "description": "The IMS forecast where you'll be outside on your trip: under each search result, on the trip's page and map, and on stop pages, with IMS warnings.",
@@ -77,8 +77,8 @@
       "he": "כדי שסמלי מזג האוויר במפה יהיו של הנסיעה שאתם נמצאים בה"
     },
     "data": {
-      "en": "Only your settings: units, rain threshold, map icons and the order of conditions",
-      "he": "רק ההגדרות שלכם: יחידות, סף הגשם, הסמלים במפה וסדר התנאים"
+      "en": "Your settings (units, rain threshold, map icons and the order of conditions) and IMS's list of forecast places",
+      "he": "ההגדרות שלכם (יחידות, סף הגשם, הסמלים במפה וסדר התנאים) ורשימת מקומות התחזית של השירות המטאורולוגי"
     },
     "settings": {
       "en": "Which conditions to mention, and in what order",

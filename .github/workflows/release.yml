@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 env:
-  KIT_COMMIT: 09d55cd738fe6f5a65cc6d6a08f0928405b55d52   # Kav extension kit, 2026-11-28. Move it on when you want a newer kit.
+  KIT_COMMIT: b52abfc0ce4bca3d041ee170ada4d628c9107977   # Kav extension kit, 2026-11-28. Move it on when you want a newer kit.
   KOTLIN_VERSION: 2.2.10
   BUNDLE: yairs-kav-extensions.kavb
 

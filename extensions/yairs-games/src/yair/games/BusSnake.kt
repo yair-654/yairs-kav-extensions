@@ -65,7 +65,8 @@ class BusSnake(private val app: App) : GameModel {
             stepMs = p.getLong("snake.ms", START_MS).coerceIn(MIN_MS, START_MS)
             food = p.getInt("snake.food", -1)
             if (food !in 0 until cols * rows || body.contains(food)) placeFood()
-            state = READY // always waits for a tap after opening
+            // A crashed game reopens on its crash screen; any other waits for a tap.
+            state = if (p.getBoolean("snake.over", false)) OVER else READY
         } else {
             reset()
         }
@@ -169,6 +170,7 @@ class BusSnake(private val app: App) : GameModel {
             .putInt("snake.score", score)
             .putInt("snake.best", best)
             .putLong("snake.ms", stepMs)
+            .putBoolean("snake.over", state == OVER)
             .apply()
     }
 
@@ -220,7 +222,7 @@ class BusSnakeView(context: Context, private val app: App, private val m: BusSna
         scoreText.apply {
             setTextColor(ui.color("textSecondary"))
             textSize = ui.textSize("subhead")
-            maxLines = 1
+            fitOneLine(this, ui.textSize("subhead"))
         }
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL

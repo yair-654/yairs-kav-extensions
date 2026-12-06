@@ -253,7 +253,7 @@ class Bus2048View(context: Context, private val app: App, private val m: Bus2048
         scoreText.apply {
             setTextColor(ui.color("textSecondary"))
             textSize = ui.textSize("subhead")
-            maxLines = 1
+            fitOneLine(this, ui.textSize("subhead"))
         }
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -307,7 +307,7 @@ class Bus2048View(context: Context, private val app: App, private val m: Bus2048
             removeCallbacks(hideCheer)
             postDelayed(hideCheer, 2600)
         }
-        scoreText.text = app.t("Score ${m.score} · Best ${m.best}", "ניקוד ${m.score} · שיא ${m.best}")
+        scoreText.text = app.t("Score ${shortNumber(m.score)} · Best ${shortNumber(m.best)}", "ניקוד ${shortNumber(m.score)} · שיא ${shortNumber(m.best)}")
         message.visibility = if (m.over) View.VISIBLE else View.GONE
         board.invalidate()
     }

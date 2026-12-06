@@ -216,7 +216,7 @@ class BusHopView(context: Context, private val app: App, private val m: BusHop) 
         scoreText.apply {
             setTextColor(ui.color("textSecondary"))
             textSize = ui.textSize("subhead")
-            maxLines = 1
+            fitOneLine(this, ui.textSize("subhead"))
             setPadding(0, p / 2, 0, p / 2)
         }
         scoreText.setPaddingRelative(0, p / 2, infoSpace(app, context), p / 2)
@@ -243,7 +243,7 @@ class BusHopView(context: Context, private val app: App, private val m: BusHop) 
 
     private fun update() {
         val hearts = "❤️".repeat(m.lives.coerceAtLeast(0)) + "🤍".repeat((BusHop.LIVES - m.lives).coerceAtLeast(0))
-        scoreText.text = app.t("Score ${m.score} · Best ${m.best} · $hearts", "ניקוד ${m.score} · שיא ${m.best} · $hearts")
+        scoreText.text = app.t("Score ${shortNumber(m.score)} · Best ${shortNumber(m.best)} · $hearts", "ניקוד ${shortNumber(m.score)} · שיא ${shortNumber(m.best)} · $hearts")
         when (m.state) {
             BusHop.READY -> {
                 message.text = if (m.dist > 0f) app.t("Tap to go on", "הקישו כדי להמשיך")
@@ -318,12 +318,19 @@ class HopBoard(context: Context, private val app: App, private val m: BusHop, pr
 
     override fun onDetachedFromWindow() {
         removeCallbacks(frame)
+        removeCallbacks(tapSoon)
         looping = false
         super.onDetachedFromWindow()
     }
 
+    // Acts a moment after the finger lands, so the first finger of a pinch (zooming the window) doesn't jump or start.
+    private val tapSoon = Runnable { tapNow() }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) tapNow()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> postDelayed(tapSoon, 60)
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> removeCallbacks(tapSoon)
+        }
         return true
     }
 

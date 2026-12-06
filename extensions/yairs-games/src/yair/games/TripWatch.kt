@@ -52,11 +52,7 @@ class TripWatch(private val app: App) {
             "step" -> {
                 if (currentKey == null) currentKey = keyOf(e)
                 last = e
-                val index = step?.optInt("index", -1) ?: -1
-                if (index != lastStep && step != null) {
-                    lastStep = index
-                    app.overlay.autoPause(stepMessage(e, step))
-                }
+                lastStep = step?.optInt("index", -1) ?: -1
                 reschedule()
             }
             "replan" -> {
@@ -64,7 +60,6 @@ class TripWatch(private val app: App) {
                 currentKey = keyOf(e)
                 if (app.hiddenUntilNextTrip) app.hiddenTrip = currentKey
                 lastStep = step?.optInt("index", -1) ?: -1
-                app.overlay.autoPause(app.t("Your route changed", "המסלול שלך השתנה"))
                 reschedule()
             }
             "eta" -> {
@@ -73,12 +68,7 @@ class TripWatch(private val app: App) {
                 reschedule()
             }
             "shown" -> last = e
-            "end" -> {
-                ended()
-                val message = if (e.optString("reason") == "arrived") app.t("You've arrived", "הגעתם")
-                else app.t("Trip ended", "הנסיעה הסתיימה")
-                app.overlay.autoPause(message)
-            }
+            "end" -> ended()
             else -> return // An event a later Kav may add.
         }
         app.overlay.refresh()
@@ -108,19 +98,19 @@ class TripWatch(private val app: App) {
         val legIndex = step.optInt("legIndex", -1)
         val tripKey = e.optJSONObject("trip")?.optLong("dep", 0L) ?: 0L
         val before = app.pauseMinutes * 60_000L
-        val line = str(leg, "lineNumber")
+        val line = iso(str(leg, "lineNumber"))
         when (step.optString("kind")) {
             "wait" -> {
                 val dep = time(leg, "liveDep", "dep")
-                if (dep > 0) at(dep * 1000 - before, "bus:$tripKey:$legIndex") {
+                if (dep > 0) at(dep * 1000, before, "bus:$tripKey:$legIndex") {
                     if (line.isEmpty()) app.t("Your ride is coming", "הנסיעה שלך מגיעה")
                     else app.t("Line $line is coming", "קו $line מגיע")
                 }
             }
             "ride" -> {
                 val arr = time(leg, "liveArr", "arr")
-                val place = placeOf(e, step).ifEmpty { str(leg.optJSONObject("to"), "name") }
-                if (arr > 0) at(arr * 1000 - before, "off:$tripKey:$legIndex") {
+                val place = iso(placeOf(e, step).ifEmpty { str(leg.optJSONObject("to"), "name") })
+                if (arr > 0) at(arr * 1000, before, "off:$tripKey:$legIndex") {
                     if (place.isEmpty()) app.t("Get off soon", "יורדים בקרוב")
                     else app.t("Get off soon: $place", "יורדים בקרוב: $place")
                 }
@@ -128,16 +118,21 @@ class TripWatch(private val app: App) {
         }
     }
 
-    private fun at(whenMillis: Long, key: String, message: () -> String) {
+    /**
+     * A pause the chosen minutes before a moment (the bus leaving the stop, or getting to the stop where the rider gets
+     * off), once. When that moment is already nearer than the chosen minutes (a short wait or a short ride) but still to
+     * come, the pause comes at once.
+     */
+    private fun at(momentMillis: Long, before: Long, key: String, message: () -> String) {
         if (key in fired) return
-        val delay = whenMillis - System.currentTimeMillis()
-        // Already inside the window: the pause for the step itself has told the rider.
-        if (delay <= 0) return
+        val now = System.currentTimeMillis()
+        if (momentMillis <= now) return // already gone by
+        val delay = (momentMillis - before - now).coerceAtLeast(0L)
         val r = object : Runnable {
             override fun run() {
                 timers.remove(this)
-                fired.add(key)
-                app.overlay.autoPause(message())
+                // Done only once the rider saw it: with no game open now, a game opened before the moment still pauses.
+                if (app.overlay.autoPause(message())) fired.add(key)
             }
         }
         timers.add(r)
@@ -149,33 +144,13 @@ class TripWatch(private val app: App) {
         timers.clear()
     }
 
-    private fun stepMessage(e: JSONObject, step: JSONObject): String {
-        val leg = step.optJSONObject("leg")
-        val line = str(leg, "lineNumber")
-        val place = placeOf(e, step)
-        return when (step.optString("kind")) {
-            "walk" -> if (place.isEmpty()) app.t("Time to walk", "הזמן ללכת")
-            else app.t("Time to walk to $place", "הזמן ללכת אל $place")
-            "wait" -> when {
-                line.isEmpty() -> app.t("Wait for your ride", "מחכים לנסיעה הבאה")
-                place.isEmpty() -> app.t("Wait for line $line", "מחכים לקו $line")
-                else -> app.t("Wait for line $line at $place", "מחכים לקו $line בתחנה $place")
-            }
-            "ride" -> when {
-                line.isEmpty() && place.isEmpty() -> app.t("You're on your way", "אתם בדרך")
-                place.isEmpty() -> app.t("On line $line", "בקו $line")
-                line.isEmpty() -> app.t("Get off at $place", "יורדים בתחנה $place")
-                else -> app.t("On line $line. Get off at $place", "בקו $line. יורדים בתחנה $place")
-            }
-            "arrive" -> app.t("You've arrived", "הגעתם")
-            else -> app.t("Next step of your trip", "השלב הבא בנסיעה")
-        }
-    }
-
     private fun placeOf(e: JSONObject, step: JSONObject): String {
         val steps = e.optJSONArray("steps") ?: return ""
         return str(steps.optJSONObject(step.optInt("index", -1)), "place")
     }
+
+    /** A name kept in its own direction inside a sentence in the other language (a Hebrew stop in English, say). */
+    private fun iso(s: String) = if (s.isEmpty()) s else "\u2068$s\u2069"
 
     /** A text field, "" when it's missing or null (optString would give "null"). */
     private fun str(o: JSONObject?, key: String): String =

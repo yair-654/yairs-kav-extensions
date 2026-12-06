@@ -117,25 +117,55 @@ class App(val kav: Kav) {
         Toast.makeText(c, t("Bubble hidden until your next trip", "הבועה מוסתרת עד הנסיעה הבאה"), Toast.LENGTH_SHORT).show()
     }
 
-    /** A frame at the bottom of the extension's page in Settings › Extensions, under the settings the manifest declares. */
+    /**
+     * "How it works" at the bottom of the extension's page in Settings › Extensions, under the settings the manifest
+     * declares: rows of Kav's own icons, titles and lines on one card in Kav's look (as Soldiers does it), so the icons
+     * are one color and follow the theme.
+     */
     fun settingsView(c: Context): View {
         val ui = kav.ui()
-        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        val pad = dp(c, 4f).toInt()
-        fun line(s: String) = TextView(c).apply {
-            text = s
-            setTextColor(ui.color("textSecondary"))
-            textSize = ui.textSize("subhead")
-            setPadding(0, pad, 0, pad)
+        val density = c.resources.displayMetrics.density
+        val hairline = (0.5f * density).toInt().coerceAtLeast(1)
+        val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(ui.header(c, t("How it works", "איך זה עובד")))
+        val card = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(ui.color("surface"))
+                cornerRadius = ui.dp("rCard") * density
+                setStroke(hairline, ui.color("separator"))
+            }
+            clipToOutline = true
         }
-        box.addView(line(t(
-            "For the bubble during a trip or in navigation, and for pausing before your stops, turn on Follow your trips on this page.",
-            "כדי שהבועה תופיע בזמן נסיעה או בניווט, ושהמשחק ייעצר לפני התחנות שלך, הפעילו בעמוד הזה את המעקב אחרי הנסיעות שלך."
-        )))
-        box.addView(line(t(
-            "Long-press the bubble to hide it until your next trip.",
-            "לחיצה ארוכה על הבועה מסתירה אותה עד הנסיעה הבאה."
-        )))
-        return ui.card(c, box)
+        val rows = listOf(
+            Triple("bus", t("During trips", "בנסיעות"), t(
+                "The bubble shows while you're on a trip, or only in navigation. Needs Follow your trips, on this page.",
+                "הבועה מופיעה כשאתם בנסיעה, או רק בניווט. צריך להפעיל את המעקב אחרי הנסיעות שלך, בעמוד הזה.")),
+            Triple("clock", t("Pause before your stops", "השהיה לפני התחנות"), t(
+                "Optionally, a game pauses before your bus comes and before you get off. Needs Follow your trips too.",
+                "אם תבחרו, המשחק נעצר לפני שהאוטובוס מגיע ולפני שיורדים. גם זה צריך את המעקב אחרי הנסיעות.")),
+            Triple("pin", t("Hide the bubble", "הסתרת הבועה"), t(
+                "Long-press it to hide it until your next trip.",
+                "לחיצה ארוכה מסתירה אותה עד הנסיעה הבאה.")),
+            Triple("edit", t("Move and resize", "הזזה ושינוי גודל"), t(
+                "Drag the window anywhere; pinch or use − and + to resize it.",
+                "גררו את החלון לכל מקום; צבטו או השתמשו ב־− וב־+ כדי לשנות את הגודל.")),
+            Triple("check", t("Always saved", "תמיד נשמר"), t(
+                "X or Back closes a game at once; your games are always saved.",
+                "X או „חזרה” סוגרים משחק מיד; המשחקים שלכם תמיד נשמרים.")),
+            Triple("info", t("How to play", "איך משחקים"), t(
+                "Every game's ⓘ explains how to play it.",
+                "ה־ⓘ בכל משחק מסביר איך משחקים בו.")),
+        )
+        rows.forEachIndexed { i, (icon, title, text) ->
+            if (i > 0) card.addView(View(c).apply { setBackgroundColor(ui.color("separator")) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, hairline).apply {
+                    marginStart = (ui.dp("gap4") * density).toInt()
+                })
+            card.addView(ui.row(c, icon, title, text, null),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        column.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return column
     }
 }

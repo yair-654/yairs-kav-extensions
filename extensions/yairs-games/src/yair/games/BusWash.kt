@@ -73,6 +73,9 @@ class BusWash(private val app: App) : GameModel {
             for (i in 0 until n) {
                 dirt[i] = unpack(d!![i]); kind[i] = Character.digit(k!![i], 36).coerceIn(0, 4)
                 soap[i] = unpack(s!![i]); shine[i] = unpack(sh!![i])
+                // Saving rounds amounts up a little: what's left of a speck counts as clean.
+                if (dirt[i] <= SPECK) dirt[i] = 0f
+                if (soap[i] <= SPECK) soap[i] = 0f
             }
             busType = p.getInt("wash.type", REGULAR).coerceIn(0, 3)
             busColor = p.getInt("wash.color", 0)
@@ -134,7 +137,7 @@ class BusWash(private val app: App) : GameModel {
             if (d > r) continue
             val f = strength * (1f - d / r * 0.5f)
             val i = y * cols + x
-            val hasDirt = dirt[i] > 0.02f
+            val hasDirt = dirt[i] > SPECK
             when (tool) {
                 SPONGE -> when {
                     hasDirt && (kind[i] == MUD || kind[i] == DROPPINGS) -> { dirt[i] -= f; soap[i] = min(1f, soap[i] + f * 0.8f); did = true }
@@ -154,12 +157,13 @@ class BusWash(private val app: App) : GameModel {
                 }
                 POLISH -> {
                     if (hasDirt) wrong = if (kind[i] == GUM) HINT_BRUSH else if (kind[i] == LEAVES) HINT_HOSE else HINT_SPONGE
-                    else if (soap[i] > 0.02f) wrong = HINT_RINSE
+                    else if (soap[i] > SPECK) wrong = HINT_RINSE
                     else { shine[i] = min(1f, shine[i] + f * 1.2f); did = true }
                 }
             }
-            if (dirt[i] < 0f) dirt[i] = 0f
-            if (soap[i] < 0f) soap[i] = 0f
+            // Specks too faint to see count as clean, so a bus that looks clean is clean.
+            if (dirt[i] <= SPECK) dirt[i] = 0f
+            if (soap[i] <= SPECK) soap[i] = 0f
         }
         if (surprise >= 0 && !surpriseFound && around(surpriseCell) < 0.15f) {
             surpriseFound = true
@@ -187,7 +191,10 @@ class BusWash(private val app: App) : GameModel {
         return m
     }
 
-    fun isClean() = (0 until n).all { dirt[it] <= 0.02f && soap[it] <= 0.02f }
+    fun isClean() = (0 until n).all { dirt[it] <= SPECK && soap[it] <= SPECK }
+
+    /** The cells still dirty or soapy. */
+    fun leftCells() = (0 until n).filter { dirt[it] > SPECK || soap[it] > SPECK }
 
     /** How much of the bus shines, from 0 to 1. */
     fun shined() = (0 until n).count { shine[it] >= 0.6f }.toFloat() / n
@@ -245,6 +252,8 @@ class BusWash(private val app: App) : GameModel {
     }
 
     companion object {
+        /** Dirt or soap this faint or less is clean (and is hard to see anyway). */
+        const val SPECK = 0.1f
         const val SPONGE = 0
         const val BRUSH = 1
         const val HOSE = 2
@@ -293,7 +302,7 @@ class BusWashView(context: Context, private val app: App, private val m: BusWash
         scoreText.apply {
             setTextColor(ui.color("textSecondary"))
             textSize = ui.textSize("subhead")
-            maxLines = 1
+            fitOneLine(this, ui.textSize("subhead"))
             setPaddingRelative(0, p / 2, infoSpace(app, context), p / 2)
         }
         addView(scoreText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -533,7 +542,7 @@ class WashBoard(
             val j1 = jitter(i, 1) * cw * 0.35f
             val j2 = jitter(i, 2) * ch * 0.35f
             val d = m.dirt[i]
-            if (d > 0.02f) {
+            if (d > BusWash.SPECK) {
                 val size = cw * 0.95f * sqrt(d)
                 val a = (150 + d * 105).toInt()
                 when (m.kind[i]) {
@@ -582,7 +591,7 @@ class WashBoard(
                     }
                 }
             }
-            if (m.soap[i] > 0.02f) {
+            if (m.soap[i] > BusWash.SPECK) {
                 // Soap: little bubbles with a rim.
                 val sa = (90 + m.soap[i] * 150).toInt()
                 val r1 = cw * 0.42f * sqrt(m.soap[i]) + cw * 0.12f
@@ -621,6 +630,22 @@ class WashBoard(
             glint(canvas, x, y, ch * 0.9f * m.shine[i], (m.shine[i] * 230).toInt())
         }
 
+        // A few spots left: a soft ring round them, so they're easy to find.
+        if (!m.done && drive == 0f) {
+            val left = m.leftCells()
+            if (left.isNotEmpty() && left.size <= 8) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = cw * 0.25f
+                paint.color = withAlpha(ui.color("accent"), 0x99)
+                for (i in left) {
+                    val x = b.left + (i % m.cols + 0.5f) * cw
+                    val y = b.top + (i / m.cols + 0.5f) * ch
+                    canvas.drawCircle(x, y, cw * 1.6f, paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+        }
+
         // Sparkles once it's done.
         if (m.done) {
             text.textSize = ch * 2.6f
@@ -654,10 +679,8 @@ class WashBoard(
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (m.done || driveAnim != null) return true
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                lastX = e.x; lastY = e.y
-                rubAt(e.x, e.y, 0.18f)
-            }
+            // Rubbing starts once the finger moves, so the first finger of a pinch (zooming the window) doesn't rub.
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y }
             MotionEvent.ACTION_MOVE -> {
                 val moved = hypot(e.x - lastX, e.y - lastY)
                 if (moved > 2f) {

@@ -31,6 +31,19 @@ private const val DARK = 0xFF2C2C2A.toInt()
 
 fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
 
+/** A score line that always fits on one line: its text shrinks as needed (down to 9 sp). */
+fun fitOneLine(tv: TextView, sp: Float) {
+    tv.maxLines = 1
+    tv.setAutoSizeTextTypeUniformWithConfiguration(9, sp.toInt().coerceAtLeast(10), 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+}
+
+/** A score, short when big: 12,345 · 154K · 2.4M. */
+fun shortNumber(n: Int): String = when {
+    n < 100_000 -> java.text.NumberFormat.getIntegerInstance().format(n)
+    n < 1_000_000 -> "${n / 1000}K"
+    else -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0).replace(".0M", "M")
+}
+
 /** Room a game leaves at the end of its top row for the ⓘ button, which sits just under the X. */
 fun infoSpace(app: App, c: Context) = app.dp(c, 44f).toInt()
 
@@ -281,6 +294,8 @@ class Overlay(val app: App) {
         currentGame = g
         window?.showContent()
         layoutAll()
+        // A bus or a stop that's already near pauses the game at once.
+        app.trip.reschedule()
     }
 
     fun showMenu() {
@@ -290,12 +305,13 @@ class Overlay(val app: App) {
         layoutAll()
     }
 
-    /** From the trip: only while a game window is open, and never when the setting is Off. */
-    fun autoPause(message: String) {
-        if (app.pauseMinutes <= 0 || !windowOpen) return
+    /** From the trip: only while a game is open, and never when the setting is Off. True when it was shown. */
+    fun autoPause(message: String): Boolean {
+        if (app.pauseMinutes <= 0 || !windowOpen || currentGame == null) return false
         currentGame?.pause()
         pauseMessage = message
         window?.showPause(message)
+        return true
     }
 
     fun continuePlay() {
@@ -568,6 +584,12 @@ class GameWindow(context: Context, private val o: Overlay) : LinearLayout(contex
         }
     }
 
+    // A Kav dialog (New game?) took the focus; when it closes, Back is the game's again.
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) o.grabBack()
+    }
+
     /** − and + fade when the window can't get any smaller or bigger. */
     fun zoomChanged() {
         minus.setDimmed(!o.canZoom(-1))
@@ -590,7 +612,7 @@ class GameWindow(context: Context, private val o: Overlay) : LinearLayout(contex
 
     private fun inPlay(x: Float, y: Float): Boolean {
         val areas = (body.getChildAt(0) as? PlayView)?.playAreas() ?: return false
-        if (pauseLayer != null) return false
+        if (pauseLayer != null || infoLayer != null) return false
         for (a in areas) {
             if (a.visibility != View.VISIBLE || a.width == 0) continue
             hit.set(0, 0, a.width, a.height)
@@ -857,6 +879,13 @@ class GameWindow(context: Context, private val o: Overlay) : LinearLayout(contex
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = p / 2 })
         buttons.addView(ui.button(c, app.t("Close", "סגירה"), false) { o.closeWindow() })
         box.addView(buttons)
+        box.addView(TextView(c).apply {
+            text = app.t("Games are always saved when paused", "המשחקים תמיד נשמרים כשהם מושהים")
+            setTextColor(ui.color("textSecondary"))
+            textSize = ui.textSize("caption")
+            gravity = Gravity.CENTER
+            setPadding(0, p / 2, 0, 0)
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         layer.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         body.addView(layer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         pauseLayer = layer

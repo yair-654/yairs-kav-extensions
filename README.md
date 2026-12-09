@@ -36,6 +36,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 |---|---|
 | **Handwritten** | Kav exactly as it is, with all its text in handwriting, in Hebrew and English. |
 | **Rashi Script** | Kav exactly as it is, with every Hebrew letter in Rashi script (כתב רש״י). English and numbers stay as they are. |
+| **Scribe Script** | Kav exactly as it is, with Hebrew in Rashi script and English and numbers in American cursive (כתב הסופר). |
  
 ## Credits
  
@@ -47,6 +48,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 - [NOAA's Global Monitoring Laboratory](https://gml.noaa.gov/grad/solcalc/), whose solar calculator formulas Best Seat uses to place the sun.
 - [Playpen Sans Hebrew](https://github.com/TypeTogether/Playpen-Sans) by TypeTogether, the font of Handwritten (made a little thinner for Kav).
 - [Noto Rashi Hebrew](https://github.com/notofonts/hebrew) by the Noto Project, the font of Rashi Script (its Hebrew letters only).
+- [Playwrite US Trad](https://github.com/TypeTogether/Playwrite) by TypeTogether, the English font of Scribe Script, joined with Noto Rashi Hebrew for its Hebrew (both adjusted for Kav).
 ## Issues and feedback
  
 Found a bug or have a suggestion? Please open an issue:
@@ -97,4 +99,4 @@ information they display.
  
 GPL-3.0. See [LICENSE](LICENSE).
  
-The fonts in `extensions/handwritten/fonts/` and `extensions/rashi/fonts/` are under the SIL Open Font License 1.1, not GPL-3.0. Each font's license is in `OFL.txt` beside it.
+The fonts in `extensions/handwritten/fonts/`, `extensions/rashi/fonts/` and `extensions/scribe-script/fonts/` are under the SIL Open Font License 1.1, not GPL-3.0. Each font's license is in `OFL.txt` beside it.

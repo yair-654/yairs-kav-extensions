@@ -4,14 +4,16 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
+import java.io.File
 
 /** One sound the rider can pick: its name as the phone gives it, and where it is. */
 class Sound(val title: String, val uri: String)
 
 /**
  * The alarm's sound: the phone's default alarm sound unless the rider chose one of the phone's own alarm sounds or
- * ringtones. Kept in Wake Me Up's own storage (Kav's settings have no sound type). A short preview plays when the
+ * ringtones, or a sound file of their own (a copy kept in Wake Me Up's own storage, up to 10 MB, taken only if it plays). Kept in Wake Me Up's own storage (Kav's settings have no sound type). A short preview plays when the
  * rider taps one, and always stops: after a few seconds, on another tap, when the page goes, or when an alarm rings.
  */
 class Sounds(private val core: Core) {
@@ -29,6 +31,79 @@ class Sounds(private val core: Core) {
 
     fun choose(s: Sound?) {
         core.store.edit().putString("sound.uri", s?.uri ?: "").putString("sound.title", s?.title ?: "").apply()
+    }
+
+    // A sound file of the rider's own: one copy in the extension's own storage, so it still rings if the original moves.
+    private val ownFile get() = File(core.app.filesDir, "wakemeup-sound")
+    private val newFile get() = File(core.app.filesDir, "wakemeup-sound.new")
+
+    /** The rider's own file, or null when they have none. */
+    val own: Sound?
+        get() = if (ownFile.isFile) Sound(core.store.getString("sound.own.title", null) ?: core.t("Your file", "הקובץ שלכם"),
+            Uri.fromFile(ownFile).toString()) else null
+
+    val ownChosen: Boolean get() = own?.uri == chosenUri && chosenUri.isNotEmpty()
+
+    /** Deletes the rider's own file; the default alarm sound rings if it was the chosen one. */
+    fun deleteOwn() {
+        stopPreview()
+        if (ownChosen) choose(null)
+        ownFile.delete()
+        core.store.edit().remove("sound.own.title").apply()
+    }
+
+    /**
+     * Takes a file the rider picked: at most 10 MB, and only if it plays. Copies it, tries it, and keeps it as the chosen
+     * sound; told null on the main thread when it worked, else why not ("big" or "play").
+     */
+    fun takeOwn(picked: Uri, done: (String?) -> Unit) {
+        stopPreview()
+        core.background.execute {
+            val why = try { copyAndTry(picked) } catch (x: Exception) { core.kav.log("own sound: ${x.message}"); "play" }
+            core.main.post { done(why) }
+        }
+    }
+
+    private fun copyAndTry(picked: Uri): String? {
+        val cr = core.app.contentResolver
+        var name: String? = null
+        var size = -1L
+        cr.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                name = c.getString(0)
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
+        if (size > MAX_OWN_BYTES) return "big"
+        val tmp = newFile
+        tmp.delete()
+        var total = 0L
+        (cr.openInputStream(picked) ?: return "play").use { input ->
+            tmp.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_OWN_BYTES) { out.close(); tmp.delete(); return "big" }
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+        // Only a file Android can play: it has to open and have a length.
+        val plays = try {
+            MediaPlayer().run {
+                try { setDataSource(tmp.path); prepare(); duration > 0 } finally { release() }
+            }
+        } catch (x: Exception) { false }
+        if (!plays) { tmp.delete(); return "play" }
+        ownFile.delete()
+        if (!tmp.renameTo(ownFile)) { tmp.delete(); return "play" }
+        val title = name?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() } ?: core.t("Your file", "הקובץ שלכם")
+        core.store.edit().putString("sound.own.title", title).apply()
+        choose(Sound(title, Uri.fromFile(ownFile).toString()))
+        core.kav.log("own sound kept: ${total / 1024} KB")
+        return null
     }
 
     /** What the alarm plays: the chosen sound, else the phone's default alarm sound. */

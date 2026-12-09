@@ -20,6 +20,10 @@ const val OFF_ROAD_M = 120.0
 const val SPEED_WINDOW_MS = 60_000L
 // At the stop by road: ring whatever the times say.
 const val AT_STOP_M = 50.0
+/** "Only once my stop is next": past the stop before yours by this much on the road. */
+const val PAST_PREV_M = 30.0
+/** The largest sound file of the rider's own that it keeps. */
+const val MAX_OWN_BYTES = 10L * 1024 * 1024
 // Never ring more than this long after Kav's arrival time at your stop.
 const val LATE_S = 180L
 // Forget a ride this long after its arrival time.
@@ -151,6 +155,8 @@ class Prefs(
     val leadS: Int,
     /** "Wake me": before your stop, when your line is coming, or both. */
     val rideAlarm: Boolean,
+    /** "Only once my stop is next": not before you pass the stop before yours (off by default). */
+    val nextOnly: Boolean,
     val waitAlarm: Boolean,
     val giveUpMin: Int,
     val minMinutes: Int,
@@ -171,6 +177,7 @@ class Prefs(
                 stopWith = if (way in WAYS) way else "tap",
                 leadS = (o.optDouble("lead", 1.0) * 60).toInt().coerceIn(30, 300),
                 rideAlarm = wake != "line",
+                nextOnly = o.optBoolean("next_only", false),
                 waitAlarm = wake != "stop",
                 giveUpMin = o.optInt("give_up", 10).coerceIn(1, 30),
                 minMinutes = o.optInt("min_minutes", 0).coerceIn(0, 60),

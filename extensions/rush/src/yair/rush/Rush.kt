@@ -20,7 +20,10 @@ class Rush : KavExtension {
 
         lateinit var views: Views
         fun refreshChip() = main.post { kav.part("results.options", "after", Kav.Card { c, about -> views.chipRow(c, about) }) }
-        fun refreshGuide() = main.post { kav.part("nav.card", "before", Kav.Card { c, about -> views.guide(c, about) }) }
+        fun refreshGuide() = main.post {
+            kav.part("nav.card", "before", Kav.Card { c, about -> views.guide(c, about) })
+            views.offerChanged()
+        }
         fun refreshProblem() = main.post { kav.part("nav.problem", "after", Kav.Card { c, about -> views.problem(c, about) }) }
 
         val search = Search(kav, settings, texts, runs) { refreshChip() }
@@ -35,6 +38,8 @@ class Rush : KavExtension {
         refreshProblem()
         refreshChip()
         refreshGuide()
+        kav.part("screen.overlay", "after", Kav.Card { c, _ -> views.overlay(c) })
+        kav.action("nav.plan", Kav.Action { _, _ -> changes.planOpened(); false })
         val safety = SafetyView(kav, texts, settings, follow)
         kav.settingsScreen(Kav.Screen { c, _ -> safety.create(c) })
         kav.log("Rush: ready")

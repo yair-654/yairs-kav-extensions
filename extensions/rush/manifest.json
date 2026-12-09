@@ -3,8 +3,8 @@
   "name": "rush",
   "displayName": "Rush",
   "displayNameHe": "ממהר",
-  "version": "2.2",
-  "release": 5,
+  "version": "2.3",
+  "release": 6,
   "minKav": 54,
   "api": 5,
   "description": "In a hurry? Rush finds buses you can still catch by jogging or running to the stop, and sooner connections at transfers during a trip. It's a gamble: always run safely. Works only for leaving now, without stops on the way, when Kav found routes. Shows up only when a run is worth it, and adds runs only after you tap it.",
@@ -27,7 +27,10 @@
     { "id": "search-places", "capability": "part.results.endpoints" },
     { "id": "trip-run", "capability": "part.trip.walk" },
     { "id": "guide-run", "capability": "part.nav.card" },
-    { "id": "still-make", "capability": "part.nav.problem" }
+    { "id": "still-make", "capability": "part.nav.problem" },
+    { "id": "plan-open", "capability": "action.nav.plan" },
+    { "id": "offer", "capability": "part.screen.overlay" },
+    { "id": "offer-place", "capability": "screen.capture" }
   ],
   "settings": [
     { "key": "results", "type": "toggle", "label": { "en": "Rush in search results", "he": "ממהר בתוצאות החיפוש" }, "default": true },
@@ -53,14 +56,22 @@
       "he": "שורה אדומה או כתומה על מסלולים שבהם תרוצו, עם כמה זמן יישאר לכם."
     },
     "parts": {
-      "en": "Rush's chip under the time and sort, runs on a trip's page and in the guide, and a box under a missed-transfer warning.",
-      "he": "הכפתור של ״ממהר״ מתחת לשעה ולמיון, ריצות בעמוד הנסיעה ובהנחיות, ותיבה מתחת לאזהרה על החלפה שלא תספיקו."
+      "en": "Rush's chip in results, runs on a trip's page and in the guide, a box under a missed-transfer warning, and a sooner connection's card.",
+      "he": "הכפתור של ״ממהר״ בתוצאות, ריצות בעמוד הנסיעה ובהנחיות, תיבה מתחת לאזהרה על החלפה שלא תספיקו, וכרטיס של חיבור מוקדם יותר."
     },
     "notifications": {
       "en": "Only during a trip, with \"Sooner connections at transfers\" on, when a run or a walk at a transfer gets you there sooner.",
       "he": "רק בנסיעה, כש\"חיבורים מוקדמים יותר בהחלפות\" מופעל, כשריצה או הליכה בהחלפה תביא אתכם מוקדם יותר."
     },
-    "data": {
+    "actions": {
+    "en": "Opening a trip's plan during navigation only hides Rush's card under it. Kav opens the plan as always.",
+    "he": "פתיחת המסלול בזמן ניווט רק מסתירה את הכרטיס של ״ממהר״ מתחתיו. Kav פותחת את המסלול כרגיל."
+  },
+  "screen.capture": {
+    "en": "Only where Kav's cards are, never a picture of the screen, to put a sooner connection's card just above them.",
+    "he": "רק איפה הכרטיסים של Kav, אף פעם לא תמונה של המסך, כדי לשים כרטיס של חיבור מוקדם יותר ממש מעליהם."
+  },
+  "data": {
       "en": "Your speeds and choices, and the runs it planned, kept only on this phone.",
       "he": "המהירויות וההעדפות שלכם, והריצות שתוכננו, נשמרות רק בטלפון הזה."
     }

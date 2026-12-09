@@ -43,7 +43,11 @@ internal class Texts(private val he: Boolean) {
     )
 
     // Settings: the cards under Kav's list
-    fun photoTitle(tzav8: Boolean) = if (tzav8) t("Your Tzav 8", "הצו 8 שלכם") else t("Your choger", "החוגר שלכם")
+    fun photoTitle(tzav8: Boolean, chosen: Boolean = true) = when {
+        !chosen -> t("Your choger/Tzav 8", "החוגר/הצו 8 שלכם")
+        tzav8 -> t("Your Tzav 8", "הצו 8 שלכם")
+        else -> t("Your choger", "החוגר שלכם")
+    }
     val photoKept get() = t("Kept only on this phone", "נשמר רק בטלפון הזה")
     val photoNone get() = t("No photo yet", "עוד אין תמונה")
     val addPhoto get() = t("Add a photo", "הוספת תמונה")
@@ -58,7 +62,7 @@ internal class Texts(private val he: Boolean) {
     val howHeader get() = t("How it works", "איך זה עובד")
     val howZuzu get() = t("Pay with Zuzu", "תשלום בזוזו")
     val howZuzuText get() = t("Kav's pay buttons open Zuzu.", "כפתורי התשלום ב-Kav פותחים את זוזו.")
-    fun howDocument(tzav8: Boolean) = photoTitle(tzav8)
+    fun howDocument(tzav8: Boolean, chosen: Boolean = true) = photoTitle(tzav8, chosen)
     val howDocumentText get() = t("Opens full screen, at full brightness.", "נפתח במסך מלא, בבהירות מלאה.")
     val howTrips get() = t("During trips", "בנסיעות")
     val howTripsText get() = t(
@@ -92,8 +96,11 @@ internal class Texts(private val he: Boolean) {
     val silentRingText get() = t("So reminders will ring but won't vibrate.", "לכן התזכורות יצלצלו, אבל לא ירטטו.")
     val silentVibrateText get() = t("So reminders won't vibrate, and you won't get any alert.", "לכן התזכורות לא ירטטו, ולא תקבלו שום התראה.")
     val homeCardTitle get() = t("Home card", "כרטיס במסך הבית")
-    fun homeCardText(tzav8: Boolean) = if (tzav8) t("Needed to show your Tzav 8 on Home.", "נדרש כדי להציג את הצו 8 במסך הבית.")
-        else t("Needed to show your choger on Home.", "נדרש כדי להציג את החוגר במסך הבית.")
+    fun homeCardText(tzav8: Boolean, chosen: Boolean = true) = when {
+        !chosen -> t("Needed to show your choger/Tzav 8 on Home.", "נדרש כדי להציג את החוגר/הצו 8 במסך הבית.")
+        tzav8 -> t("Needed to show your Tzav 8 on Home.", "נדרש כדי להציג את הצו 8 במסך הבית.")
+        else -> t("Needed to show your choger on Home.", "נדרש כדי להציג את החוגר במסך הבית.")
+    }
 
     // Navigation
     val stayAwake get() = t("Stay awake", "להישאר ער")

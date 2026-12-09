@@ -22,9 +22,10 @@ class CarryTheirLight : KavExtension {
         val lang = Lang(kav) { live.prefs }
         val picker = Picker(kav, store, lang, live::tripHeroes)
         val story = Story(kav, store, picker, lang)
-        val cards = Cards(kav, store, picker, story, live, lang)
+        val follow = Follow(kav)
+        val cards = Cards(kav, store, picker, story, live, lang, follow)
         val notifier = Notifier(app, kav, store, live, lang)
-        val pages = Pages(kav, store, picker, story, lang)
+        val pages = Pages(kav, store, picker, story, lang, follow)
 
         val banner = Kav.Card { c, about -> cards.banner(c, about) }
         val home = Kav.Card { c, about -> cards.home(c, about) }

@@ -120,13 +120,13 @@ internal class Notices(
         val step = e.optJSONObject("step") ?: return
         val leg = step.optJSONObject("leg")?.takeIf { it.optString("kind") == "ride" }
         val kind = step.optString("kind")
+        // Off the ride (a walk or the end after getting off, or the next wait): its switch notice is no use any more.
+        if (kind != "ride") notifications.cancel(SWITCH_ID)
         if (!prefs.notify || leg == null) {
             if (watch != null || switch != null) kav.log("Notifications: stopped (${if (!prefs.notify) "turned off" else "no ride on this step"})")
             stop(); dropSwitch(); return
         }
         if (kind == "ride") { stop(); onBoard(leg, step); return }
-        // Off the ride: its switch notice is no use any more.
-        notifications.cancel(SWITCH_ID)
         dropSwitch()
         if (kind != "wait") { stop(); return }
         val from = leg.optJSONObject("from") ?: return
@@ -377,13 +377,17 @@ internal class Notices(
         }
         val t = Texts(kav.locale() == "he")
         // Creating it again only updates its name: the rider's own choices for the channel are kept.
-        notifications.createNotificationChannel(NotificationChannel(CHANNEL, t.channel, NotificationManager.IMPORTANCE_HIGH))
+        notifications.createNotificationChannel(NotificationChannel(CHANNEL, t.channel, NotificationManager.IMPORTANCE_HIGH).apply {
+            // Which side to sit on is no secret: shown on the lock screen, so riders needn't unlock to see it.
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        })
         val builder = Notification.Builder(app, CHANNEL)
             .setSmallIcon(Icon.createWithBitmap(Look.sun(96, Color.WHITE)))
             .setContentTitle(t.name)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             // Only useful while choosing a seat: it goes quietly after 5 minutes.
             .setTimeoutAfter(SHOWN_MS)

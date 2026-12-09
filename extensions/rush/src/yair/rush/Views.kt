@@ -105,6 +105,13 @@ internal class Views(
     }
 
     /** Above a step's card in the step-by-step guide: a run on its walk, and Rush's offer at a change. */
+    /** The layer over Kav's screen with a transfer offer's card (OfferLayer), while navigation is open. */
+    fun overlay(c: Context): View = OfferLayer(c, kav) { ctx -> if (changes.navigating()) changes.offerCard(ctx) else null }
+        .also { it.update() }
+
+    /** The offer, or navigation being open, changed: the layer shows it as it now stands. */
+    fun offerChanged() = OfferLayer.updateAll()
+
     fun guide(c: Context, about: String): View? {
         val a = JSONObject(about)
         val legs = Routes.legs(a.optJSONObject("trip"))
@@ -116,7 +123,6 @@ internal class Views(
             val spare = spare(legs, ride, approach, run) ?: return@let
             views.add(ui.card(c, line(c, texts.guideLine(run, spare), run, "subhead", padded = false)))
         }
-        if (a.optInt("current", -1) == step) changes.offerCard(c)?.let(views::add)
         return when (views.size) {
             0 -> null
             1 -> views[0]

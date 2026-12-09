@@ -36,6 +36,8 @@ class Target(
     var askedAt = 0L
     /** A ride shorter than "Only rides of at least": it never rings for it. */
     var skip = false
+    /** Where the stop before yours is along the road, for "Only once my stop is next"; null when it isn't known. */
+    var prevAlong: Double? = null
 }
 
 /** The ride you wait for, when "Wake me" includes your line coming. */
@@ -84,6 +86,31 @@ class RideWatcher(private val core: Core) : LocationListener {
 
     /** Whether Kav ever told it about a trip: then the rider allowed following trips. */
     val followSeen: Boolean get() = store.getBoolean("followSeen", false)
+
+    /**
+     * Whether "Follow your trips" is on now. Kav's API can't say, so it reads Kav's own record of the rider's switch
+     * (uk.noammm.kav.ext.TripAccess.allows, through Kav's class loader; read only, nothing hooked or changed), as
+     * Soldiers does. If a Kav update renames it: whether a trip event ever came (followSeen), as before.
+     */
+    val followOn: Boolean
+        get() {
+            try {
+                val m = allowsMethod ?: run {
+                    val c = Class.forName("uk.noammm.kav.ext.TripAccess", true, core.kav.kavClassLoader())
+                    val inst = c.getField("INSTANCE").get(null)
+                    val method = c.getMethod("allows", String::class.java, String::class.java)
+                    allowsOwner = inst
+                    method.also { allowsMethod = it }
+                }
+                return m.invoke(allowsOwner, core.kav.id(), "trips.follow") as Boolean
+            } catch (x: Throwable) {
+                if (!allowsFailed) { allowsFailed = true; core.kav.log("can't read the Follow your trips switch: ${x.javaClass.simpleName}") }
+            }
+            return followSeen
+        }
+    @Volatile private var allowsMethod: java.lang.reflect.Method? = null
+    @Volatile private var allowsOwner: Any? = null
+    @Volatile private var allowsFailed = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -142,6 +169,7 @@ class RideWatcher(private val core: Core) : LocationListener {
             val minutes = core.prefs.minMinutes
             val planned = leg.optLong("arr", 0) - leg.optLong("dep", 0)
             t.skip = minutes > 0 && planned in 1 until minutes * 60L
+            t.prevAlong = stopBefore(leg, t.road)
             target = t
             if (t.skip) core.kav.log("not watching: a ${planned / 60} min ride, under $minutes min")
             else {
@@ -221,8 +249,11 @@ class RideWatcher(private val core: Core) : LocationListener {
             // Kav says it's time, unless your own progress says you're clearly still far (stuck in a jam).
             val farBehind = ownLeft == null && speed != null && left > 300 || ownLeft != null && ownLeft > lead * 2 && left > 300
             val ownSays = ownLeft != null && ownLeft <= lead && (speed ?: 0.0) >= 2.0
+            // "Only once my stop is next": by time only once you're past the stop before yours on the road.
+            val early = core.prefs.nextOnly && t.prevAlong.let { pa -> pa != null && (t.along ?: 0.0) < pa + PAST_PREV_M }
             when {
                 atStop -> fire(t, "at the stop by road")
+                early && (kavSays || ownSays) -> {}
                 kavSays && !farBehind -> fire(t, "Kav's live time: ${kavLeft}s left, ${left.toInt()} m by road")
                 ownSays -> fire(t, "your progress: about ${ownLeft}s left, ${left.toInt()} m by road")
                 passed(t, straight, nowMs) -> fire(t, "just passed the stop")
@@ -236,6 +267,27 @@ class RideWatcher(private val core: Core) : LocationListener {
             return
         }
         if (passed(t, straight, nowMs)) fire(t, "just passed the stop")
+    }
+
+    /**
+     * How far along the ride's road the stop before yours is, from the ride's list of stops (Kav 5.2.5's "stopList"),
+     * found stop by stop from the first so a road that loops back finds the right place. Null without a road, without
+     * the list, or when it doesn't fit the road (the gate is then off and it rings by time, as before).
+     */
+    private fun stopBefore(leg: JSONObject, road: Road?): Double? {
+        road ?: return null
+        val stops = leg.optJSONArray("stopList") ?: return null
+        if (stops.length() < 3) return 0.0
+        var at = 0.0
+        for (i in 1 until stops.length() - 1) {
+            val s = stops.optJSONObject(i) ?: return null
+            val la = s.optDouble("lat", 0.0); val lo = s.optDouble("lon", 0.0)
+            if (la == 0.0 && lo == 0.0) return null
+            val spot = road.locate(la, lo, at)
+            if (spot.off > OFF_ROAD_M) return null
+            at = maxOf(at, spot.along)
+        }
+        return if (at < road.length - 5) at else null
     }
 
     /** Came near the stop and now going away, within 3 minutes: the stop's pin is a little off the road. */

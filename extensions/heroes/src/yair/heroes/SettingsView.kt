@@ -108,14 +108,14 @@ internal class SettingsView(
         }
         head.addView(thumb, LinearLayout.LayoutParams(c.dpx(64f), c.dpx(44f)).apply { marginEnd = ui.px(c, "gap3") })
         head.addView(column(c).apply {
-            addView(ui.text(c, t.photoTitle(tzav8), "headline"))
+            addView(ui.text(c, t.photoTitle(tzav8, config.docChosen), "headline"))
             addView(ui.text(c, if (has) t.photoKept else t.photoNone, "subhead", "textSecondary"))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (has) loadThumb(thumb)
 
         val rows = mutableListOf<View>(head)
         if (has) {
-            rows += ui.row(c, "check", t.showDocument(tzav8), null) { Viewer.show(c, store.photo, t) }
+            rows += ui.row(c, "check", t.showDocument(tzav8, config.docChosen), null) { Viewer.show(c, store.photo, t) }
             rows += ui.row(c, "edit", t.replacePhoto, null) { photos.pick() }
             rows += ui.row(c, "delete", t.removePhoto, null) {
                 ui.dialog(c.activity() ?: c, t.removeTitle, t.removeText, t.remove) { photos.remove() }
@@ -139,7 +139,7 @@ internal class SettingsView(
 
     private fun fillNeeds() {
         val follow = switches.followOn
-        val home = !config.docHome || switches.homeCardOn
+        val home = switches.homeCardOn
         // The alarm volume and silent mode are only read, never changed: Soldiers never touches a volume.
         val audio = c.getSystemService(AudioManager::class.java)
         val low = config.ring && audio != null &&
@@ -153,7 +153,7 @@ internal class SettingsView(
         if (follow && home && !low && !silent) return
         val rows = mutableListOf<View>()
         if (!follow) rows += ui.row(c, "map", t.followTitle, t.followText, null)
-        if (!home) rows += ui.row(c, "home", t.homeCardTitle, t.homeCardText(config.tzav8), null)
+        if (!home) rows += ui.row(c, "home", t.homeCardTitle, t.homeCardText(config.tzav8, config.docChosen), null)
         if (low) rows += ui.row(c, "warning", t.lowVolumeTitle, t.lowVolumeText) {
             try {
                 c.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS).apply { if (c.activity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
@@ -175,7 +175,7 @@ internal class SettingsView(
         howBox.addWithGap(ui.header(c, t.howHeader), 0)
         howBox.addWithGap(card(listOf(
             ui.row(c, "bus", t.howZuzu, t.howZuzuText, null),
-            ui.row(c, "check", t.howDocument(tzav8), t.howDocumentText, null),
+            ui.row(c, "check", t.howDocument(tzav8, config.docChosen), t.howDocumentText, null),
             ui.row(c, "train", t.howTrips, t.howTripsText, null),
             ui.row(c, "home", t.howWidget, t.howWidgetText, null),
             ui.row(c, "clock", t.howStayAwake, t.howStayAwakeText, null),

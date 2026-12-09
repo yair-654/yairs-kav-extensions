@@ -12,6 +12,11 @@ internal class Texts(private val kav: Kav) {
     private val he get() = kav.locale() == "he"
     private fun t(en: String, he: String) = if (this.he) he else en
 
+    // As Kav does (ui/Strings.kt): a time kept left to right inside Hebrew, so "9:46 PM" never shows as "PM 9:46", and
+    // a line's name kept whole in either language, its own way, whatever it's written in ("33א", "R1", "אדום").
+    private fun ltr(s: String) = if (he) "\u2066$s\u2069" else s
+    private fun iso(s: String) = (if (s.any { it in '\u0590'..'\u05FF' }) "\u2067" else "\u2068") + s + "\u2069"
+
     private fun kind(k: RunMath.Kind) = when (k) {
         RunMath.Kind.WALK -> t("Walk", "הליכה")
         RunMath.Kind.JOG -> t("Jog", "ריצה קלה")
@@ -45,17 +50,30 @@ internal class Texts(private val kav: Kav) {
     fun guideLine(r: Runs.Run, spare: Int) = "${kind(r.kind)} · ${spare(spare)} · ${t("Watch your way", "שימו לב לדרך")}"
 
     /**
-     * A transfer offer's title, a question: "Rush: catch line 33 at 17:02 when you get off?", or for a walk "Rush: walk to
-     * line 33 at 17:02 when you get off?".
+     * A transfer offer's title, a question: "Rush: catch line 33 at 17:02 when you get off?", for a train "Rush: catch
+     * the 17:02 train when you get off?", or for a walk "Rush: walk to line 33 at 17:02 when you get off?".
      */
-    fun offerTitle(kind: RunMath.Kind, line: String, at: Long): String {
+    fun offerTitle(kind: RunMath.Kind, line: String, vehicle: Routes.Vehicle, at: Long): String {
+        val walk = kind == RunMath.Kind.WALK
         val time = clock(at)
         return when {
-            kind == RunMath.Kind.WALK && line.isEmpty() ->
-                t("Rush: walk to an earlier connection when you get off?", "ממהר: ללכת לחיבור מוקדם יותר כשתרדו?")
-            kind == RunMath.Kind.WALK -> t("Rush: walk to line $line at $time when you get off?", "ממהר: ללכת לקו $line ב־$time כשתרדו?")
-            line.isEmpty() -> t("Rush: catch an earlier connection when you get off?", "ממהר: לתפוס חיבור מוקדם יותר כשתרדו?")
-            else -> t("Rush: catch line $line at $time when you get off?", "ממהר: לתפוס את קו $line ב־$time כשתרדו?")
+            vehicle == Routes.Vehicle.TRAIN && line.isNotEmpty() ->
+                if (walk) t("Rush: walk to train ${iso(line)} at $time when you get off?", "ממהר: ללכת לרכבת ${iso(line)} ב־$time כשתרדו?")
+                else t("Rush: catch train ${iso(line)} at $time when you get off?", "ממהר: לתפוס את רכבת ${iso(line)} ב־$time כשתרדו?")
+            vehicle == Routes.Vehicle.TRAIN ->
+                if (walk) t("Rush: walk to the $time train when you get off?", "ממהר: ללכת לרכבת של $time כשתרדו?")
+                else t("Rush: catch the $time train when you get off?", "ממהר: לתפוס את הרכבת של $time כשתרדו?")
+            vehicle == Routes.Vehicle.LIGHT_RAIL && line.isNotEmpty() ->
+                if (walk) t("Rush: walk to light rail ${iso(line)} at $time when you get off?", "ממהר: ללכת לרכבת הקלה ${iso(line)} ב־$time כשתרדו?")
+                else t("Rush: catch light rail ${iso(line)} at $time when you get off?", "ממהר: לתפוס את הרכבת הקלה ${iso(line)} ב־$time כשתרדו?")
+            vehicle == Routes.Vehicle.LIGHT_RAIL ->
+                if (walk) t("Rush: walk to the $time light rail when you get off?", "ממהר: ללכת לרכבת הקלה של $time כשתרדו?")
+                else t("Rush: catch the $time light rail when you get off?", "ממהר: לתפוס את הרכבת הקלה של $time כשתרדו?")
+            line.isEmpty() ->
+                if (walk) t("Rush: walk to an earlier connection when you get off?", "ממהר: ללכת לחיבור מוקדם יותר כשתרדו?")
+                else t("Rush: catch an earlier connection when you get off?", "ממהר: לתפוס חיבור מוקדם יותר כשתרדו?")
+            walk -> t("Rush: walk to line ${iso(line)} at $time when you get off?", "ממהר: ללכת לקו ${iso(line)} ב־$time כשתרדו?")
+            else -> t("Rush: catch line ${iso(line)} at $time when you get off?", "ממהר: לתפוס את קו ${iso(line)} ב־$time כשתרדו?")
         }
     }
 
@@ -78,7 +96,15 @@ internal class Texts(private val kav: Kav) {
     val notNow get() = t("Not now", "לא עכשיו")
     val switched get() = t("Rush: trip switched. Run safely.", "ממהר: הנסיעה הוחלפה. רוצו בזהירות.")
     val switchedWalk get() = t("Rush: trip switched.", "ממהר: הנסיעה הוחלפה.")
-    val gone get() = t("Rush: that bus can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את האוטובוס הזה.")
+    fun gone(vehicle: Routes.Vehicle, line: String = "") = when {
+        vehicle == Routes.Vehicle.TRAIN && line.isNotEmpty() ->
+            t("Rush: train ${iso(line)} can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את רכבת ${iso(line)}.")
+        vehicle == Routes.Vehicle.TRAIN -> t("Rush: that train can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את הרכבת הזאת.")
+        vehicle == Routes.Vehicle.LIGHT_RAIL && line.isNotEmpty() ->
+            t("Rush: light rail ${iso(line)} can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את הרכבת הקלה ${iso(line)}.")
+        vehicle == Routes.Vehicle.LIGHT_RAIL -> t("Rush: that light rail can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את הרכבת הקלה הזאת.")
+        else -> t("Rush: that bus can't be caught any more.", "ממהר: כבר אי אפשר לתפוס את האוטובוס הזה.")
+    }
     val notSwitched get() = t("Rush couldn't switch your trip. Open the trip in Kav to try again.",
         "״ממהר״ לא הצליח להחליף את הנסיעה. פתחו את הנסיעה ב־Kav כדי לנסות שוב.")
     val channel get() = t("Rush at transfers", "ממהר בהחלפות")
@@ -86,11 +112,19 @@ internal class Texts(private val kav: Kav) {
     /** The heading of Rush's box under Kav's "This connection won't work". */
     val name get() = t("Rush", "ממהר")
 
-    /** In that box: "You can still make line 29: jog 228 m · 1 min to spare". */
-    fun stillMake(line: String, kind: RunMath.Kind, metres: Int, spare: Int): String {
+    /** In that box: "You can still make line 29: jog 228 m · 1 min to spare", or "…the 17:03 train: …". */
+    fun stillMake(line: String, vehicle: Routes.Vehicle, leaves: Long, kind: RunMath.Kind, metres: Int, spare: Int): String {
         val how = if (kind == RunMath.Kind.JOG) t("jog ${distance(metres)}", "ריצה קלה של ${distance(metres)}")
             else t("run ${distance(metres)}", "ריצה של ${distance(metres)}")
-        val what = if (line.isEmpty()) t("the connection", "את החיבור") else t("line $line", "את קו $line")
+        val time = clock(leaves)
+        val what = when {
+            vehicle == Routes.Vehicle.TRAIN && line.isNotEmpty() -> t("train ${iso(line)} at $time", "את רכבת ${iso(line)} ב־$time")
+            vehicle == Routes.Vehicle.TRAIN -> t("the $time train", "את הרכבת של $time")
+            vehicle == Routes.Vehicle.LIGHT_RAIL && line.isNotEmpty() -> t("light rail ${iso(line)} at $time", "את הרכבת הקלה ${iso(line)} ב־$time")
+            vehicle == Routes.Vehicle.LIGHT_RAIL -> t("the $time light rail", "את הרכבת הקלה של $time")
+            line.isEmpty() -> t("the connection", "את החיבור")
+            else -> t("line ${iso(line)}", "את קו ${iso(line)}")
+        }
         return t("You can still make $what: $how · ${spare(spare)}", "עוד אפשר להספיק $what: $how · ${spare(spare)}")
     }
 
@@ -134,6 +168,6 @@ internal class Texts(private val kav: Kav) {
         val twelve = runCatching { JSONObject(kav.prefs()).optInt("clock", 24) == 12 }.getOrDefault(false)
         val f = SimpleDateFormat(if (twelve) "h:mm a" else "HH:mm", Locale.US)
         f.timeZone = TimeZone.getTimeZone("Asia/Jerusalem")
-        return f.format(Date(at * 1000))
+        return ltr(f.format(Date(at * 1000)))
     }
 }

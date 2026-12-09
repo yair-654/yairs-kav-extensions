@@ -29,6 +29,7 @@ internal class Cards(
     private val story: Story,
     private val live: Live,
     private val lang: Lang,
+    private val follow: Follow,
 ) {
     private val ui get() = kav.ui()
 
@@ -55,7 +56,7 @@ internal class Cards(
         if (spot === journey.current(spots)) store.markSeen(spot.key)
         shown(spot, hero)
         // Without Follow your trips there's no Home card and no notification: said here, again a week later if still off.
-        val hint = live.following(trip) == null && store.hintDue()
+        val hint = live.following(trip) == null && !follow.on && store.hintDue()
         if (hint) store.setHinted()
         return card(c, hero, spot.key, hint)
     }

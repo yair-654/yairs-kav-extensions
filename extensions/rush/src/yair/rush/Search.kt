@@ -170,6 +170,12 @@ internal class Search(
             val distance = approach.effective(legs)
             val crossings = RunMath.crossings(approach.turns(legs), metres)
             val station = approach.insideSeconds(legs).takeIf { it > 0 }?.let { " (with ${it} s inside a station, run as $distance m)" }.orEmpty()
+            // A bus the rider makes walking, at their own pace in Kav and with their own time at the stop, isn't a run,
+            // whether or not Kav's results happen to list it.
+            RunMath.walk(approach.outsideMetres(legs), approach.insideSeconds(legs), now, board,
+                RunMath.pace(lastSettings[0]), RunMath.slack(lastSettings[3]), if (startS == RunMath.OFF_BUS_S) startS else 0)?.let { w ->
+                why.walkable++; say("you can make it walking (${w.seconds} s, ${w.spare} s to spare): not a run"); continue
+            }
             if (distance > maxOf(speeds.jogMetres, speeds.runMetres)) {
                 why.far++; say("$distance m$station is more than you jog (${speeds.jogMetres} m) or run (${speeds.runMetres} m)"); continue
             }
@@ -255,8 +261,8 @@ internal class Search(
     /** Why the planner's routes weren't runs, for Rush's log. */
     private class Tally {
         var inKav = 0; var gone = 0; var far = 0; var missed = 0; var small = 0; var cancelled = 0; var harder = 0
-        var noBus = 0; var notFirst = 0; var atStop = 0; var other = 0
-        fun text() = listOf("$inKav already in Kav's results", "$gone buses already gone", "$far too far to run",
+        var noBus = 0; var notFirst = 0; var atStop = 0; var other = 0; var walkable = 0
+        fun text() = listOf("$inKav already in Kav's results", "$walkable you can make walking", "$gone buses already gone", "$far too far to run",
             "$missed can't be made", "$small not worth it", "$cancelled cancelled", "$harder no sooner than an easier one",
             "$noBus with no bus", "$notFirst with something other than a walk before the first bus",
             "$atStop starting right at the stop", "$other Kav can't add")

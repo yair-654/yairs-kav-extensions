@@ -57,7 +57,7 @@ internal class Texts(private val he: Boolean) {
             else "Sit on ${sideOf(answer.first, mode)} ${goal(want)} until ${stop(answer.stop)}, then the ${sideWord(answer.then)} side"
     }
 
-    val channel = if (he) "לפני העלייה" else "Before boarding"
+    val channel = if (he) "איפה לשבת" else "Where to sit"
 
     /** "On bus 501" / "באוטובוס 501", by the ride's kind and line number. */
     private fun on(mode: Int, line: String) = when (mode) {

@@ -97,7 +97,7 @@ internal class Screens(
                 image.setImageDrawable(null)
             }
         })
-        frame.contentDescription = t.showDocument(config.tzav8)
+        frame.contentDescription = t.showDocument(config.tzav8, config.docChosen)
         return frame
     }
 

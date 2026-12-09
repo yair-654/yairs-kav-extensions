@@ -53,7 +53,7 @@ internal class Changes(
     private class Offer(
         val change: String, val ref: String, val after: Int, val dep: Long, val arr: Long,
         val getOff: Long, val choice: RunMath.Choice, val board: Long, val way: Way, val bus: String, val line: String,
-        val saves: Long,
+        val vehicle: Routes.Vehicle, val saves: Long,
     ) {
         val walks get() = RunMath.share(choice.seconds, way.walkMetres, RunMath.OFF_BUS_S)
         fun run() = Runs.Run(choice.kind, way.metres, choice.seconds, choice.spare, board, Runs.now())
@@ -107,7 +107,11 @@ internal class Changes(
             last = null; looked.clear(); problem = null; withdraw(); handler.removeCallbacks(problemTick); kav.alarm(ALARM, 0); return
         }
         val was = last
+        val showing = navigating()
         last = e
+        // The plan shown over navigation: until the trip says more (Kav tells nothing when it closes), as Soldiers does.
+        if (event != "eta") planOpen = false
+        if (navigating() != showing) refresh()
         val stepMoved = was == null || was.optJSONObject("step")?.optInt("index") != step?.optInt("index")
         if (event == "replan" || stepMoved) {
             problem = null
@@ -116,6 +120,22 @@ internal class Changes(
         offer?.let { weighAgain(e, it) }
         plan()
     }
+
+    // Navigation open on the step the trip is on: step.shown is -1 while navigation isn't open, and another step's
+    // index while the rider swiped to look at it.
+    private fun navOpen(e: JSONObject?): Boolean {
+        val step = e?.optJSONObject("step") ?: return false
+        val shown = step.optInt("shown", -1)
+        return shown >= 0 && shown == step.optInt("index", -2)
+    }
+
+    /** Whether Kav's navigation is open on the step the trip is on, its plan not over it, for the offer's card. */
+    fun navigating(): Boolean = !planOpen && navOpen(last)
+
+    @Volatile private var planOpen = false
+
+    /** The rider opened the trip's plan over navigation (Kav's action nav.plan): the card hides under it. */
+    fun planOpened() { handler.post { if (!planOpen) { planOpen = true; refresh() } } }
 
     /** The ride the rider is on or waiting for: its index in the trip's legs, or -1. */
     private fun rideNow(e: JSONObject): Int {
@@ -197,8 +217,8 @@ internal class Changes(
         val eta = e.optLong("eta").takeIf { it > 0 } ?: trip.optLong("arr")
         kav.log("Rush: --- change: you get off at ${texts.clock(off)} ($how), there at ${texts.clock(eta)} as the trip is; " +
             "${routes.size} routes from Kav's planner")
-        val o = best(routes, legs[change], off, eta)?.let { f ->
-            Offer(key, f.ref, ride, trip.optLong("dep"), trip.optLong("arr"), off, f.choice, f.board, f.way, f.bus, f.line, eta - f.arr)
+        val o = best(routes, legs, change, off, eta)?.let { f ->
+            Offer(key, f.ref, ride, trip.optLong("dep"), trip.optLong("arr"), off, f.choice, f.board, f.way, f.bus, f.line, f.vehicle, eta - f.arr)
         }
         kav.log("Rush: change: " + if (o == null) "nothing to suggest" else
             "offering ${o.choice.kind.name.lowercase()} to line ${o.line.ifEmpty { "?" }} at ${texts.clock(o.board)}, ${o.saves / 60} min sooner")
@@ -217,7 +237,8 @@ internal class Changes(
         handler.postDelayed(gone, ((o.board - Runs.now()) * 1000).coerceAtLeast(0))
     }
 
-    private class Found(val ref: String, val arr: Long, val bus: String, val line: String, val board: Long, val way: Way, val choice: RunMath.Choice)
+    private class Found(val ref: String, val arr: Long, val bus: String, val line: String, val vehicle: Routes.Vehicle,
+        val board: Long, val way: Way, val choice: RunMath.Choice)
 
     /** How to make a bus leaving at [board] by the way [w] from getting off at [off]: walking if that does, else a jog or a run. */
     private fun option(w: Way, off: Long, board: Long): RunMath.Choice? {
@@ -229,10 +250,24 @@ internal class Changes(
     /**
      * The soonest route from the change that walking, or else a jog or a run, makes, sooner by at least "Saves at least"
      * than the trip as it is. At the same time at the destination, the gentler. Each route's verdict goes in Rush's log.
+     *
+     * Never what Kav already offers there: at the trip's change ([change] of [trip]) Kav's step-by-step guide lets the
+     * rider pick any bus of the planned ride's lines, and the other lines going from its stop to where it gets off, that
+     * leaves once they can walk there. A route whose first ride is one of those, leaving then or later, isn't Rush's to
+     * offer; an earlier one, that only a jog or a run makes, still is.
      */
-    private fun best(routes: List<JSONObject>, planned: JSONObject, off: Long, eta: Long): Found? {
+    private fun best(routes: List<JSONObject>, trip: List<JSONObject>, change: Int, off: Long, eta: Long): Found? {
         val saves = maxOf(settings.savesSeconds, Search.MIN_SAVES_S)
+        val planned = trip[change]
         val plannedBus = Routes.bus(planned)
+        val kavReach = off + (Routes.approach(trip, change)?.seconds(trip) ?: 0L)
+        fun kavOffers(ride: JSONObject): Boolean {
+            val from = Routes.near(Routes.place(ride.optJSONObject("from")), Routes.place(planned.optJSONObject("from")))
+            val sameLine = Routes.lineRef(ride).let { it.isNotEmpty() && it == Routes.lineRef(planned) } ||
+                Routes.line(ride).let { it.isNotEmpty() && it == Routes.line(planned) }
+            val sameWay = Routes.near(Routes.place(ride.optJSONObject("to")), Routes.place(planned.optJSONObject("to")))
+            return from && (sameLine || sameWay) && Routes.boards(ride) >= kavReach
+        }
         var best: Found? = null
         for (route in routes) {
             val ref = route.optString("ref")
@@ -244,6 +279,7 @@ internal class Changes(
             fun say(verdict: String) = kav.log("Rush: · $name, there at ${texts.clock(arr)}: $verdict")
             if (ref.isEmpty() || ride == null) { say("not usable"); continue }
             if (Routes.bus(ride) == plannedBus) { say("the trip's own bus"); continue }
+            if (kavOffers(ride)) { say("Kav already offers it at this change (leaves after ${texts.clock(kavReach)}, when you'd walk there)"); continue }
             if (eta - arr < saves) { say("${(eta - arr) / 60} min sooner, ${saves / 60} min needed"); continue }
             val approach = Routes.approach(legs, first) ?: run { say("starts right at the stop"); null } ?: continue
             val metres = approach.metres(legs)
@@ -255,7 +291,7 @@ internal class Changes(
             if (choice == null) { say("can't be made from getting off at ${texts.clock(off)}$station, ${board - off} s until it leaves"); continue }
             say("${choice.kind.name.lowercase()} ${choice.seconds} s$station, ${choice.spare} s to spare")
             if (best != null && (best.arr < arr || (best.arr == arr && best.choice.effort <= choice.effort))) continue
-            best = Found(ref, arr, Routes.bus(ride), Routes.line(ride), board, way, choice)
+            best = Found(ref, arr, Routes.bus(ride), Routes.line(ride), Routes.vehicle(ride), board, way, choice)
         }
         return best
     }
@@ -270,10 +306,10 @@ internal class Changes(
         if (c == null) {
             kav.log("Rush: offer taken back: you now get off at ${texts.clock(off)} ($how), line ${o.line} at ${texts.clock(o.board)} can't be made")
             withdraw()
-            note(texts.gone)
+            note(texts.gone(o.vehicle, o.line))
             return
         }
-        val now = Offer(o.change, o.ref, o.after, o.dep, o.arr, off, c, o.board, o.way, o.bus, o.line, o.saves)
+        val now = Offer(o.change, o.ref, o.after, o.dep, o.arr, off, c, o.board, o.way, o.bus, o.line, o.vehicle, o.saves)
         offer = now
         kav.log("Rush: offer weighed again: you get off at ${texts.clock(off)} ($how): ${c.kind.name.lowercase()} ${c.seconds} s, ${c.spare} s to spare")
         if (c.kind != o.choice.kind || off / 60 != o.getOff / 60 || minutes(c.seconds) != minutes(o.choice.seconds)) {
@@ -286,14 +322,14 @@ internal class Changes(
 
     // The offer.
 
-    /** The card over the step-by-step guide's current step, while an offer stands. */
+    /** The offer's card, over Kav's screen just above navigation's cards (OfferLayer), while an offer stands. */
     fun offerCard(c: Context): View? {
         val o = offer ?: return null
         val ui = kav.ui()
         fun px(name: String) = (ui.dp(name) * c.resources.displayMetrics.density).toInt()
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         box.addView(TextView(c).apply {
-            text = texts.offerTitle(o.choice.kind, o.line, o.board)
+            text = texts.offerTitle(o.choice.kind, o.line, o.vehicle, o.board)
             setTextColor(ui.color("text")); textSize = ui.textSize("headline")
         })
         box.addView(TextView(c).apply {
@@ -312,7 +348,8 @@ internal class Changes(
         buttons.addView(ui.button(c, texts.switch, true) { handler.post { switchNow() } },
             weight().apply { marginStart = px("gap2") })
         box.addView(buttons)
-        return ui.card(c, box)
+        // Touches on the card are its own, never Kav's map under it.
+        return ui.card(c, box).apply { isClickable = true }
     }
 
     private fun switchNow() {
@@ -329,7 +366,7 @@ internal class Changes(
             note(if (o.choice.kind == RunMath.Kind.WALK) texts.switchedWalk else texts.switched)
         } else if (Runs.now() > o.board - RunMath.MIN_SPARE_S) {
             withdraw()
-            note(texts.gone)
+            note(texts.gone(o.vehicle, o.line))
         } else note(texts.notSwitched)
     }
 
@@ -388,7 +425,7 @@ internal class Changes(
             "leaves at ${texts.clock(leaves)}, $metres m" + (approach.insideSeconds(legs).takeIf { it > 0 }?.let { " ($it s inside a station)" }.orEmpty()) +
             ": " + (choice?.let { "${it.kind.name.lowercase()} ${it.seconds} s, ${it.spare} s to spare" } ?: "no run makes it, nothing said"))
         choice ?: return null
-        return texts.stillMake(Routes.line(missed), choice.kind, metres, choice.spare) to choice.kind
+        return texts.stillMake(Routes.line(missed), Routes.vehicle(missed), leaves, choice.kind, metres, choice.spare) to choice.kind
     }
 
     // Notifications.
@@ -402,7 +439,7 @@ internal class Changes(
         channel(m)
         val left = (o.board - Runs.now()) * 1000
         if (left <= 0) return
-        val n = builder(texts.offerTitle(o.choice.kind, o.line, o.board), texts.offerBody(o.choice.kind, o.getOff, o.way.metres, o.choice.seconds, o.saves))
+        val n = builder(texts.offerTitle(o.choice.kind, o.line, o.vehicle, o.board), texts.offerBody(o.choice.kind, o.getOff, o.way.metres, o.choice.seconds, o.saves))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setTimeoutAfter(left)
             .addAction(Notification.Action.Builder(Look.small(), texts.switch, broadcast(SWITCH, 1)).build())

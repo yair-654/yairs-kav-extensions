@@ -21,9 +21,9 @@ internal class Views(
 
     /**
      * Home's card, in Kav's own look: rows like Kav's "Pay for a ride", inside the frame Kav draws with the extension's
-     * name. The document while its Home button is on, and once after an update that reset a setting, a note. No card
-     * at all when there's nothing to show. Paying isn't here: Kav's own scan button on Home opens the rider's way to
-     * pay, Zuzu included when Pay with Zuzu is on.
+     * name. Always the choger or Tzav 8 (Kav's own "Home card" switch is the rider's way to have none); "Pay in Zuzu"
+     * with Pay with Zuzu on and Home's old look, which has no scan button to pay with (the new look's opens Zuzu by
+     * itself); and once after an update, a note.
      */
     fun homeCard(c: Context): View? {
         val t = Texts.of(kav)
@@ -33,13 +33,24 @@ internal class Views(
             rows.addView(row)
         }
         if (store.showUpdateNotice) add(settingsRow(c, "info", t.updatedTitle, t.updatedText))
-        if (config.docHome) {
-            add(
-                if (store.hasPhoto()) ui.row(c, "check", t.showDocument(config.tzav8, config.docChosen), null) { Viewer.show(c, store.photo, t) }
-                else settingsRow(c, "plus", t.addDocument(config.tzav8, config.docChosen), null)
-            )
-        }
-        return if (rows.childCount == 0) null else rows
+        add(
+            if (store.hasPhoto()) ui.row(c, "check", t.showDocument(config.tzav8, config.docChosen), null) { Viewer.show(c, store.photo, t) }
+            else settingsRow(c, "plus", t.addDocument(config.tzav8, config.docChosen), null)
+        )
+        if (config.zuzu && oldHomeLook()) add(ui.row(c, "bus", t.payInZuzu, null) { Zuzu.open(c) })
+        return rows
+    }
+
+    /**
+     * Whether Home has its old look (Settings › Home look: Old), as Kav keeps it (its OldHome, read by name through its
+     * class loader: only read, nothing changed). When a later Kav keeps it some other way: yes, so riders of the old
+     * look never lose the row.
+     */
+    private fun oldHomeLook(): Boolean = try {
+        val cls = kav.kavClassLoader().loadClass("uk.noammm.kav.ui.OldHome")
+        cls.getMethod("getOn").invoke(cls.getField("INSTANCE").get(null)) as Boolean
+    } catch (e: Throwable) {
+        true
     }
 
     /**

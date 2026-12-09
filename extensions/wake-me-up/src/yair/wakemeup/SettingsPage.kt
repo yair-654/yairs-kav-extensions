@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 
 /**
@@ -80,7 +81,7 @@ class SettingsPage(c: Context, private val core: Core) : LinearLayout(c) {
         val ch = nm?.getNotificationChannel(core.ringer.channelId())
         val am = c.getSystemService(AudioManager::class.java)
         return listOf(
-            core.kav.locale(), core.watcher.followSeen, p.fullScreen, p.sound, p.vibrate, p.rideAlarm, p.waitAlarm, p.leadS,
+            core.kav.locale(), core.watcher.followOn, p.fullScreen, p.sound, p.vibrate, p.rideAlarm, p.nextOnly, p.waitAlarm, p.leadS,
             core.sounds.chosenTitle, nm?.areNotificationsEnabled(), ch?.importance, ch?.canBypassDnd(),
             c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION),
             c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION),
@@ -104,7 +105,7 @@ class SettingsPage(c: Context, private val core: Core) : LinearLayout(c) {
             todo += ui.row(c, icon, title, sub, go?.let { i -> Runnable { open(i) } })
         }
 
-        if (!core.watcher.followSeen) {
+        if (!core.watcher.followOn) {
             need("info", t("Turn on \"Follow your trips\"", "הפעילו \"מעקב אחרי הנסיעות שלכם\""),
                 t("The switch is at the top of this page. Without it, it can't see your rides.",
                   "המתג נמצא למעלה בדף הזה. בלעדיו התוסף לא רואה את הנסיעות."), null)
@@ -178,6 +179,9 @@ class SettingsPage(c: Context, private val core: Core) : LinearLayout(c) {
                 t("Wakes you before your stop, by Kav's live times.", "מעיר אתכם לפני התחנה שלכם, לפי הזמנים החיים של Kav."), null),
             ui.row(c, "clock", t("At a stop", "בתחנה"),
                 t("Wakes you before your line arrives.", "מעיר אתכם לפני שהקו שלכם מגיע."), null),
+            ui.row(c, "pin", t("Your stop is next", "התחנה שלכם היא הבאה"),
+                t("With \"Only once my stop is next\" on, it rings only after you pass the stop before yours. When stops are close, that can be less than the time you chose.",
+                  "כש\"רק כשהתחנה שלי היא הבאה\" פועל, הוא מצלצל רק אחרי שעברתם את התחנה שלפני שלכם. כשהתחנות קרובות, זה יכול להיות פחות מהזמן שבחרתם."), null),
             ui.row(c, "warning", t("Missed your stop", "פספסתם את התחנה"),
                 t("If you clearly haven't got off after your stop, it tells you.", "אם ברור שעדיין לא ירדתם אחרי התחנה, הוא יגיד לכם."), null),
             ui.row(c, "check", t("Stopping it", "איך עוצרים"),
@@ -211,35 +215,84 @@ class SettingsPage(c: Context, private val core: Core) : LinearLayout(c) {
     private fun soundsPage(): View {
         val c = context
         val t = core::t
+        val d = c.resources.displayMetrics.density
         val page = LinearLayout(c).apply { orientation = VERTICAL }
         page.addView(ui.row(c, "back", t("Sound", "צליל"), null) { backToMain() })
-        val list = LinearLayout(c).apply { orientation = VERTICAL }
-        page.addView(list)
+        val body = LinearLayout(c).apply { orientation = VERTICAL }
+        page.addView(body)
         var alarms = emptyList<Sound>()
         var tones = emptyList<Sound>()
         var loaded = false
 
         fun refill() {
-            list.removeAllViews()
-            val chosen = core.sounds.chosenUri
-            fun item(s: Sound?) {
-                val selected = (s?.uri ?: "") == chosen
-                list.addView(ui.row(c, if (selected) "check" else null, s?.title ?: core.sounds.defaultTitle(), null) {
-                    core.sounds.choose(s)
-                    core.sounds.preview(if (s == null) core.sounds.defaultUri() else Uri.parse(s.uri))
-                    refill()
-                })
+            body.removeAllViews()
+            val sounds = core.sounds
+            val chosen = sounds.chosenUri
+
+            // Your choice, on top.
+            body.addView(rowsCard(listOf(ui.row(c, "check", sounds.chosenTitle,
+                if (sounds.ownChosen) t("Your file", "הקובץ שלכם") else null, null))), cardParams())
+
+            // A sound of your own: pick one, or play, replace or delete the one you have.
+            fun pick() {
+                core.kav.pickFile(arrayOf("audio/*")) { picked ->
+                    if (picked == null) return@pickFile
+                    sounds.takeOwn(Uri.parse(picked)) { why ->
+                        when (why) {
+                            null -> sounds.own?.let { sounds.preview(Uri.parse(it.uri)) }
+                            "big" -> Toast.makeText(c, t("This file is over 10 MB. Choose a smaller one.",
+                                "הקובץ הזה גדול מ-10MB. בחרו קובץ קטן יותר."), Toast.LENGTH_LONG).show()
+                            else -> Toast.makeText(c, t("This file can't be played. Choose another.",
+                                "אי אפשר לנגן את הקובץ הזה. בחרו קובץ אחר."), Toast.LENGTH_LONG).show()
+                        }
+                        refill()
+                    }
+                }
             }
-            item(null)
-            if (!loaded) { list.addView(ui.row(c, "clock", t("Loading your phone's sounds…", "טוען את הצלילים של הטלפון…"), null, null)); return }
-            if (alarms.isNotEmpty()) { list.addView(ui.header(c, t("Alarm sounds", "צלילי שעון מעורר"))); alarms.forEach { item(it) } }
-            if (tones.isNotEmpty()) { list.addView(ui.header(c, t("Ringtones", "רינגטונים"))); tones.forEach { item(it) } }
+            val own = sounds.own
+            body.addView(rowsCard(if (own == null) listOf(
+                ui.row(c, "plus", t("A sound from a file on your phone", "צליל מקובץ בטלפון שלכם"),
+                    t("Pick one that's loud from the start.", "כדאי לבחור צליל שחזק כבר מההתחלה.")) { pick() },
+            ) else listOf(
+                ui.row(c, if (sounds.ownChosen) "check" else null, own.title, t("Your file", "הקובץ שלכם")) {
+                    sounds.choose(own); sounds.preview(Uri.parse(own.uri)); refill()
+                },
+                ui.row(c, "edit", t("Replace", "החלפה"), null) { pick() },
+                ui.row(c, "delete", t("Delete", "מחיקה"), null) {
+                    ui.dialog(c, t("Delete your sound?", "למחוק את הצליל שלכם?"),
+                        t("The default alarm sound will ring instead.", "במקומו יצלצל צליל השעון המעורר הרגיל."),
+                        t("Delete", "מחיקה")) { sounds.deleteOwn(); refill() }
+                },
+            )), cardParams())
+
+            // The phone's own sounds, a check on the chosen one.
+            fun item(s: Sound?): View {
+                val selected = (s?.uri ?: "") == chosen
+                return ui.row(c, if (selected) "check" else null, s?.title ?: sounds.defaultTitle(), null) {
+                    sounds.choose(s)
+                    sounds.preview(if (s == null) sounds.defaultUri() else Uri.parse(s.uri))
+                    refill()
+                }
+            }
+            body.addView(ui.header(c, t("Alarm sounds", "צלילי שעון מעורר")))
+            val first = mutableListOf(item(null))
+            if (!loaded) first += ui.row(c, "clock", t("Loading your phone's sounds…", "טוען את הצלילים של הטלפון…"), null, null)
+            alarms.forEach { first += item(it) }
+            body.addView(rowsCard(first), cardParams())
+            if (tones.isNotEmpty()) {
+                body.addView(ui.header(c, t("Ringtones", "רינגטונים")))
+                body.addView(rowsCard(tones.map { item(it) }), cardParams())
+            }
+            body.addView(TextView(c).apply {
+                text = t("Tap a sound to hear it and choose it.", "לחצו על צליל כדי לשמוע ולבחור אותו.")
+                setTextColor(ui.color("textSecondary"))
+                textSize = ui.textSize("caption").takeIf { it > 0 } ?: 12f
+                val p = (12 * d).toInt()
+                setPadding(p, 0, p, p)
+            })
         }
         refill()
-        core.sounds.lists { (a, r) -> alarms = a; tones = r; loaded = true; refill() }
-        page.addView(rowsCard(listOf(ui.row(c, "info", t("Choosing a sound", "בחירת צליל"),
-            t("Tap a sound to hear it and choose it. If it's ever removed, your default alarm sound rings.",
-              "לחצו על צליל כדי לשמוע ולבחור אותו. אם הוא יוסר אי פעם, יצלצל צליל השעון המעורר הרגיל."), null))), cardParams())
+        core.sounds.lists { (a, r) -> alarms = a; tones = r; loaded = true; if (onSounds) refill() }
         return page
     }
 

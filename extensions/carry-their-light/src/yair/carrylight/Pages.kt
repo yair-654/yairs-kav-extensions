@@ -1,6 +1,8 @@
 package yair.carrylight
 
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +12,9 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import kav.kavapp.api.Kav
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * The extension's own views: its section under the settings Kav draws (where heroes show, Yom HaZikaron and Drishat
@@ -21,6 +26,7 @@ internal class Pages(
     private val picker: Picker,
     private val story: Story,
     private val lang: Lang,
+    private val follow: Follow,
 ) {
     private val ui get() = kav.ui()
 
@@ -36,17 +42,51 @@ internal class Pages(
      */
     fun settings(c: Context): View {
         val t = lang.texts
+        val needs = column(c)
         return column(c).apply {
+            addFill(needs)
             addFill(ui.header(c, t.whereTitle))
-            for (point in t.wherePoints) {
-                addFill(ui.card(c, paragraph(c, point)))
-                addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap2")))
-            }
-            addFill(ui.header(c, t.memorialTitle))
-            addFill(ui.card(c, paragraph(c, t.memorialText)))
+            addFill(rows(c, t.wherePoints.map { (icon, title, text) -> ui.row(c, icon, title, text, null) }))
             addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap4")))
-            addFill(ui.card(c, ui.row(c, "info", t.drishatShalom, null) { ui.sheet(c, t.drishatShalom, drishatShalom(c)) }))
+            addFill(rows(c, listOf(ui.row(c, "info", t.drishatShalom, null) { ui.sheet(c, t.drishatShalom, drishatShalom(c)) })))
+            showNeeds(c, needs)
         }
+    }
+
+    /**
+     * "To make everything work": a card asking for Follow your trips, only while it's off. Checked again every second
+     * while the page is open, so it goes as soon as the rider turns the switch on above it.
+     */
+    private fun showNeeds(c: Context, box: LinearLayout) {
+        var shown: Boolean? = null
+        fun fill() {
+            val off = !follow.on
+            if (off == shown) return
+            shown = off
+            box.removeAllViews()
+            if (!off) return
+            val t = lang.texts
+            box.addFill(ui.header(c, t.needsTitle))
+            box.addFill(rows(c, listOf(ui.row(c, "map", t.followTitle, t.followText, null))))
+            box.addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap4")))
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                if (!box.isAttachedToWindow) return
+                fill()
+                box.postDelayed(this, 1000)
+            }
+        }
+        fill()
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                fill()
+                box.postDelayed(tick, 1000)
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                box.removeCallbacks(tick)
+            }
+        })
     }
 
     /** Drishat Shalom's sheet: the credit and their site, and a sticker the rider saw, added there in the browser. */
@@ -62,6 +102,51 @@ internal class Pages(
             addFill(paragraph(c, t.addStickerText))
             addFill(ui.button(c, t.addSticker, true) { openOutside(c, Site.addPage(he)) })
         }
+    }
+
+    /** Rows on one card, as Kav's own: its surface and corner, a hairline round it, and one between the rows from
+     *  where their text starts. */
+    private fun rows(c: Context, rows: List<View>): View {
+        val hairline = c.dpx(0.5f).coerceAtLeast(1)
+        val box = column(c).apply {
+            background = GradientDrawable().apply {
+                setColor(ui.color("surface"))
+                cornerRadius = ui.px(c, "rCard").toFloat()
+                setStroke(hairline, ui.color("separator"))
+            }
+            clipToOutline = true
+        }
+        rows.forEachIndexed { i, row ->
+            if (i > 0) box.addView(View(c).apply { setBackgroundColor(ui.color("separator")) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, hairline).apply { marginStart = ui.px(c, "gap4") })
+            box.addFill(row)
+        }
+        return box
+    }
+
+    /** A hero met: Kav's row (icon, name, their words) with the day they were met at its end. A tap opens the story. */
+    private fun metRow(c: Context, icon: String, m: Store.Met, he: Boolean, t: Texts): View {
+        val open = Runnable { story.show(c, m.id) }
+        return row(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addWeighted(ui.row(c, icon, m.title.of(he), quoted(m.quote.of(he)), open))
+            addView(ui.text(c, metOn(m.at, t), "caption", "textTertiary").apply {
+                setPaddingRelative(0, 0, ui.px(c, "gap4"), 0)
+                setOnClickListener { open.run() }
+            })
+        }
+    }
+
+    /** Today, Yesterday, or the day in the phone's own short form for Kav's language (with the year when it isn't this one). */
+    private fun metOn(at: Long, t: Texts): String {
+        val day = Calendar.getInstance().apply { timeInMillis = at }
+        val now = Calendar.getInstance()
+        fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+        if (same(day, now)) return t.today
+        if (same(day, (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) })) return t.yesterday
+        val locale = if (lang.ui) Locale("he") else Locale.ENGLISH
+        val skeleton = if (day.get(Calendar.YEAR) == now.get(Calendar.YEAR)) "dMMM" else "dMMMy"
+        return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(day.time)
     }
 
     private fun paragraph(c: Context, s: String) = ui.text(c, s).apply {
@@ -115,7 +200,7 @@ internal class Pages(
         private val list = column(c)
         private val rows = column(c)
         private var query = ""
-        private var searching = false
+        private var field: View? = null
         private var loading = false
         /** The list as it was last drawn: drawn again only when the heroes met change, so a search being typed stays. */
         private var drawn: String? = null
@@ -149,23 +234,33 @@ internal class Pages(
             val g = ui.px(c, "gap4")
             // Kav's page already keeps its sides clear.
             list.setPadding(0, ui.px(c, "gap2"), 0, g)
-            list.addFill(ui.button(c, t.readHero, true) { readNow(c) })
             if (all.isEmpty()) {
+                list.addFill(ui.button(c, t.readHero, true) { readNow(c) })
                 list.addFill(ui.text(c, t.empty, "body", "textSecondary").apply { setPadding(0, g, 0, g) })
                 return
             }
 
-            // A small search button; tapped, a field for a name, in Hebrew or English.
-            list.addFill(row(c).apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                if (searching) addWeighted(ui.textField(c, query, t.search, false, "search") { q -> query = q; showRows(all) })
-                else addView(ui.iconButton(c, "search", t.search) { searching = true; fill(force = true) })
+            // A name, in Hebrew or English. The field stays as it is while the list under it changes.
+            if (field == null) field = ui.textField(c, query, t.search, false, "search") { q -> query = q; showRows(store.met()) }
+            (field?.parent as? ViewGroup)?.removeView(field)
+            list.addFill(field!!)
+            list.addView(View(c), LinearLayout.LayoutParams(1, ui.px(c, "gap3")))
+            list.addFill(ui.button(c, t.readHero, true) { readNow(c) })
+            list.addFill(ui.text(c, t.metCount(all.size, all.count { it.saved }), "subhead", "textSecondary").apply {
+                setPadding(0, ui.px(c, "gap3"), 0, 0)
             })
             list.addFill(rows)
             showRows(all)
 
             list.addView(View(c), LinearLayout.LayoutParams(1, g))
-            list.addFill(ui.button(c, t.clear, false) { ui.dialog(c, t.clear, t.clearText, t.clearConfirm) { store.clearMet() } })
+            list.addFill(ui.text(c, t.clear, "body", "critical").apply {
+                gravity = Gravity.CENTER
+                val p = ui.px(c, "gap3")
+                setPadding(p, p, p, p)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { ui.dialog(c, t.clear, t.clearText, t.clearConfirm) { store.clearMet() } }
+            })
         }
 
         /** A new hero over the screen, one the trip under way doesn't show; without a connection, say so. */
@@ -191,13 +286,13 @@ internal class Pages(
                 box.addFill(ui.text(c, t.noMatch, "body", "textSecondary").apply { setPadding(0, ui.px(c, "gap4"), 0, 0) })
                 return
             }
-            fun section(title: String, heroes: List<Store.Met>, icon: String?) {
+            fun section(title: String, heroes: List<Store.Met>, icon: String) {
                 if (heroes.isEmpty()) return
                 box.addFill(ui.header(c, title))
-                for (m in heroes) box.addFill(ui.row(c, icon, m.title.of(he), quoted(m.quote.of(he))) { story.show(c, m.id) })
+                box.addFill(rows(c, heroes.map { m -> metRow(c, icon, m, he, t) }))
             }
             section(t.savedHeroes, shown.filter { it.saved }, "star")
-            section(t.everyone, shown.filter { !it.saved }, null)
+            section(t.everyone, shown.filter { !it.saved }, "heart")
         }
     }
 }

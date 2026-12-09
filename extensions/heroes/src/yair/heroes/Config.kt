@@ -12,7 +12,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 internal class Config(private val kav: Kav, private val store: Store) {
     @Volatile var zuzu = false; private set
     @Volatile var tzav8 = false; private set
-    @Volatile var docHome = true; private set
     /** Where the document button shows during a trip: "off", "stations" or "every" step. */
     @Volatile var docTrips = "stations"; private set
     /** Stay awake on rides: "off", "vibrate" (nonstop), "ring" (the phone's alarm sound) or "both". */
@@ -64,7 +63,6 @@ internal class Config(private val kav: Kav, private val store: Store) {
         tzav8 = j.optString("doc", "choger") == "tzav8"
         // Tzav 8 isn't the default, so it was picked.
         if (tzav8 && !store.docChosen) store.chooseDoc()
-        docHome = j.optBoolean("doc-home", true)
         docTrips = when (val v = j.optString("doc-trips", "stations")) { "off", "stations", "every" -> v; else -> "stations" }
         alert = when (val v = j.optString("stay-awake-alert", "off")) { "vibrate", "ring", "both" -> v; else -> "off" }
         interval = j.optInt("interval", 5).coerceIn(1, 59)

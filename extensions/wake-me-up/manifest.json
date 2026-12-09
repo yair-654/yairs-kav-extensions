@@ -3,8 +3,8 @@
   "name": "wake-me-up",
   "displayName": "Wake Me Up",
   "displayNameHe": "תעיר אותי",
-  "version": "1.1.0",
-  "release": 2,
+  "version": "1.2.0",
+  "release": 3,
   "minKav": 54,
   "api": 5,
   "description": "A loud alarm right when you have to get off. On every ride of a trip you start in Kav, it rings as you reach your stop, and you choose how: sound, nonstop vibration, filling the screen, opening over other apps. To start, turn on \"Follow your trips\" on its page.",
@@ -78,6 +78,15 @@
         "en": "min",
         "he": "דק׳"
       }
+    },
+    {
+      "key": "next_only",
+      "type": "toggle",
+      "label": {
+        "en": "Only once my stop is next",
+        "he": "רק כשהתחנה שלי היא הבאה"
+      },
+      "default": false
     },
     {
       "key": "min_minutes",

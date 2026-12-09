@@ -12,7 +12,7 @@ import org.json.JSONObject
  *
  * The Tel Aviv Red Line's ten underground stations (NTA, as reported by Walla, Time Out and Mako): Em HaMoshavot,
  * Aharonovich, Ben Gurion, Bialik, Abba Hillel, Arlozorov, Shaul HaMelech, Yehudit, Carlebach and Allenby. Elifelet is
- * just outside the tunnel. The Carmelit, all underground, is left out by its kind instead (Lines.kt). Add new lines'
+ * just outside the tunnel. The Carmelit, all underground, is left out by its kind instead (Rides.kt). Add new lines'
  * underground stations here as they open: the Purple and Green Lines and Jerusalem's Blue Line.
  */
 internal class Underground(private val kav: Kav) {

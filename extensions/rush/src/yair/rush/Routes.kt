@@ -32,6 +32,26 @@ internal object Routes {
 
     fun line(ride: JSONObject): String = if (ride.isNull("lineNumber")) "" else ride.optString("lineNumber")
 
+    /** Kav's own reference to a ride's line, the same for every trip of it; empty when Kav has none. */
+    fun lineRef(ride: JSONObject): String = if (ride.isNull("line")) "" else ride.optString("line")
+
+    /** What a ride is, for what Rush calls it: a train (its route type 2), the light rail (0), else a bus. */
+    enum class Vehicle { BUS, TRAIN, LIGHT_RAIL }
+
+    fun vehicle(ride: JSONObject): Vehicle = when (ride.optInt("mode", -1)) { 2 -> Vehicle.TRAIN; 0 -> Vehicle.LIGHT_RAIL; else -> Vehicle.BUS }
+
+    /** Whether two places are within [metres] of each other (a stop's platforms, a station's stops). */
+    fun near(a: DoubleArray?, b: DoubleArray?, metres: Double = NEAR_M): Boolean {
+        if (a == null || b == null) return false
+        val dLat = Math.toRadians(b[0] - a[0]); val dLon = Math.toRadians(b[1] - a[1])
+        val h = Math.sin(dLat / 2).let { it * it } +
+            Math.cos(Math.toRadians(a[0])) * Math.cos(Math.toRadians(b[0])) * Math.sin(dLon / 2).let { it * it }
+        return 2 * 6_371_000 * Math.asin(Math.sqrt(h)) <= metres
+    }
+
+    /** How close two stops count as the same: a station's platforms, a stop's two sides of a bay. */
+    const val NEAR_M = 150.0
+
     fun place(end: JSONObject?): DoubleArray? {
         if (end == null || end.isNull("lat") || end.isNull("lon")) return null
         val lat = end.optDouble("lat"); val lon = end.optDouble("lon")

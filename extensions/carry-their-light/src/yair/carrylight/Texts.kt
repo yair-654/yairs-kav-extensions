@@ -41,29 +41,28 @@ internal class Texts(private val he: Boolean) {
     val addSticker get() = t("Add a sticker", "הוספת מדבקה")
     val visitSite get() = t("Visit Drishat Shalom", "לאתר של דרישת שלום")
     val whereTitle get() = t("Where you'll see them", "איפה פוגשים אותם")
-    /** Where you'll see them: each point in its own card. */
+    /** Where you'll see them: one row each, as Kav icon, title and what it means. */
     val wherePoints get() = listOf(
-        t(
-            "A hero shows on a bus, train or light rail ride that lasts at least as long as \"Rides of at least\".",
-            "גיבור מופיע בנסיעה באוטובוס, ברכבת או ברכבת הקלה שאורכה לפחות הזמן שבחרתם ב\"נסיעות של לפחות\"."
-        ),
-        t(
-            "Heroes per trip: with \"One\", you get one hero, on the trip's longest ride. With \"On every long ride\", each long ride gets its own hero.",
-            "גיבורים בכל מסלול: ב\"אחד\" מקבלים גיבור אחד, בנסיעה הארוכה ביותר במסלול. ב\"אחד בכל נסיעה ארוכה\" כל נסיעה ארוכה מקבלת גיבור משלה."
-        ),
-        t(
+        Triple("bus", t("Long rides", "נסיעות ארוכות"), t(
+            "A bus, train or light rail ride that lasts at least as long as \"Rides of at least\".",
+            "נסיעה באוטובוס, ברכבת או ברכבת הקלה שאורכה לפחות הזמן שבחרתם ב\"נסיעות של לפחות\"."
+        )),
+        Triple("heart", t("Heroes per trip", "גיבורים בכל מסלול"), t(
+            "With \"One\", one hero on the trip's longest ride. With \"On every long ride\", each long ride gets its own.",
+            "ב\"אחד\", גיבור אחד בנסיעה הארוכה ביותר במסלול. ב\"אחד בכל נסיעה ארוכה\", לכל נסיעה ארוכה גיבור משלה."
+        )),
+        Triple("clock", t("Long waits", "המתנות ארוכות"), t(
             "With \"Also on long waits\" on, a long wait at a stop counts like a ride.",
             "כש\"גם בהמתנות ארוכות\" מופעל, המתנה ארוכה בתחנה נחשבת כמו נסיעה."
-        ),
-        t(
-            "If the notification is on, it comes 2 minutes after the ride or wait starts, unless you've already seen the card.",
-            "אם ההתראה מופעלת, היא מגיעה 2 דקות אחרי תחילת הנסיעה או ההמתנה, אלא אם כבר ראיתם את הכרטיס."
-        ),
-    )
-    val memorialTitle get() = t("Yom HaZikaron", "יום הזיכרון")
-    val memorialText get() = t(
-        "From the evening siren until 8 pm the next day, every ride of 5 minutes or more counts as long.",
-        "מהצפירה בערב ועד 20:00 למחרת, כל נסיעה של 5 דקות ומעלה נחשבת ארוכה."
+        )),
+        Triple("info", t("Notification", "התראה"), t(
+            "If it's on, it comes 2 minutes after the ride or wait starts, unless you've already seen the card.",
+            "אם היא מופעלת, היא מגיעה 2 דקות אחרי תחילת הנסיעה או ההמתנה, אלא אם כבר ראיתם את הכרטיס."
+        )),
+        Triple("calendar", t("Yom HaZikaron", "יום הזיכרון"), t(
+            "From the evening siren until 8 pm the next day, every ride of 5 minutes or more counts as long.",
+            "מהצפירה בערב ועד 20:00 למחרת, כל נסיעה של 5 דקות ומעלה נחשבת ארוכה."
+        )),
     )
 
     // Heroes you met
@@ -73,6 +72,20 @@ internal class Texts(private val he: Boolean) {
     val everyone get() = t("All the heroes you met", "כל הגיבורים שהכרתם")
     val empty get() = t("The heroes you meet on your rides will be here.", "הגיבורים שתפגשו בנסיעות יופיעו כאן.")
     val noMatch get() = t("No hero by that name", "אין גיבור בשם הזה")
+    /** Under Read about a hero: how many met, and how many saved. */
+    fun metCount(met: Int, saved: Int): String {
+        val heroes = if (met == 1) t("1 hero met", "הכרתם גיבור אחד") else t("$met heroes met", "הכרתם $met גיבורים")
+        return if (saved == 0) heroes else heroes + t(" · $saved saved", " · $saved שמורים")
+    }
+    // Under the settings, only while Follow your trips is off
+    val needsTitle get() = t("To make everything work", "כדי שהכול יעבוד")
+    val followTitle get() = t("Follow your trips", "מעקב אחרי הנסיעות שלכם")
+    val followText get() = t(
+        "Needed to show heroes on Home and to send the notification.",
+        "נדרש כדי להציג גיבורים במסך הבית ולשלוח את ההתראה."
+    )
+    val today get() = t("Today", "היום")
+    val yesterday get() = t("Yesterday", "אתמול")
     val clear get() = t("Clear the list", "ניקוי הרשימה")
     val clearText get() = t("This removes every hero you met, saved ones too.", "כל הגיבורים שהכרתם יימחקו, גם השמורים.")
     val clearConfirm get() = t("Clear", "ניקוי")

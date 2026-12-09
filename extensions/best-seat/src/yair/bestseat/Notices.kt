@@ -38,8 +38,9 @@ internal class Notices(
     private val kav: Kav,
     private val prefs: Prefs,
     private val rides: Rides,
+    private val follow: Follow,
 ) {
-    private companion object {
+    companion object {
         const val CHANNEL = "best_seat_boarding"
         const val NOTIFICATION_ID = 0x5EA7
         const val SWITCH_ID = 0x5EA8
@@ -106,6 +107,7 @@ internal class Notices(
         kav.onTrip(Kav.TripListener { event ->
             // Never let a mistake of ours count against the extension: Kav's own trip goes on as always.
             val e = try { JSONObject(event) } catch (x: Exception) { return@TripListener }
+            follow.sawTrip()
             handler.post { try { onTrip(e) } catch (x: Exception) { kav.log("Notifications: ${x.javaClass.simpleName}: ${x.message}") } }
         })
         // Woken by an alarm, Kav has started the extension again first, and Kav tells a trip under way at once: the wait

@@ -92,23 +92,31 @@ internal class Texts(private val he: Boolean) {
         else "Next stop $stop: move to ${of(mode)} ${sideWord(split.then)} side ${goal(want)}."
     }
 
-    // How it works, under the settings
+    // Under the settings: what the notifications need, while something is off. Kav's switch by its own name.
+
+    val needsHeader = if (he) "כדי שהכול יעבוד" else "To make everything work"
+    val followTitle = if (he) "מעקב אחרי הנסיעות שלכם" else "Follow your trips"
+    val followText = if (he) "נדרש כדי לשלוח את ההתראות." else "Needed to send the notifications."
+
+    // How it works: one row each, with one of Kav's icons, a title and a short line.
 
     val howHeader = if (he) "איך זה עובד" else "How it works"
 
-    val how: List<String> = if (he) listOf(
-        "הוא עוקב אחרי מסלול האוטובוס ואחרי מיקום השמש לאורך הדרך, ומוצא איזה צד מקבל את השמש.",
-        "מחושב בטלפון, בלי המיקום שלכם. מניח שמיים בהירים; לא רואה בניינים, עצים או וילונות.",
-        "ימין ושמאל הם הצדדים של האוטובוס עצמו, לא משנה לאן המושב פונה. בהגדרה \"צל בקיץ, שמש בחורף\", החורף הוא מדצמבר עד פברואר.",
-        "אין שורה בלילה, בכרמלית, או כשרוב הנסיעה מתחת לאדמה.",
-        "הכי טוב עם המסלולים של Kav; עם מתכננים אחרים הוא עלול להיות פחות מדויק או לא להציג כלום.",
-        "ההתראות (לפני העלייה, וכשצריך לעבור צד בנסיעה) צריכות את ההרשאה \"מעקב אחרי הנסיעות שלכם\".",
+    val how: List<Triple<String, String, String>> = if (he) listOf(
+        Triple("bus", "איזה צד", "עוקב אחרי מסלול הנסיעה ואחרי מיקום השמש לאורכו, ומוצא איזה צד מקבל את השמש."),
+        Triple("info", "ימין ושמאל", "הצדדים של האוטובוס עצמו, לא משנה לאן המושב פונה."),
+        Triple("calendar", "צל בקיץ, שמש בחורף", "החורף הוא מדצמבר עד פברואר."),
+        Triple("clock", "התראות", "כשהאוטובוס מתקרב לתחנה, ודקה לפני התחנה שבה עוברים צד. כל התראה נעלמת מעצמה אחרי 5 דקות."),
+        Triple("pin", "פרטי", "מחושב בטלפון, בלי המיקום שלכם."),
+        Triple("warning", "מתי אין שורה", "בלילה, בכרמלית, או כשרוב הנסיעה מתחת לאדמה."),
+        Triple("star", "טוב לדעת", "מניח שמיים בהירים, ולא רואה בניינים, עצים או וילונות. הכי טוב עם המסלולים של Kav; מתכננים אחרים עלולים להיות פחות מדויקים."),
     ) else listOf(
-        "It follows the bus's route and where the sun will be along the way, and finds which side gets the sun.",
-        "Worked out on your phone, without your location. Assumes a clear sky; can't see buildings, trees or curtains.",
-        "Left and right are the bus's own sides, whichever way your seat faces. With the \"Summer shade, winter sun\" setting, winter is December to February.",
-        "No line at night, on the Carmelit, or mostly underground.",
-        "Best with Kav's own routes; with other planners it may be less accurate or show nothing.",
-        "Notifications (before boarding, and when a ride switches sides) need the \"Follow your trips\" permission.",
+        Triple("bus", "Which side", "Follows the ride's road and where the sun will be along it, and finds which side gets the sun."),
+        Triple("info", "Left and right", "The bus's own sides, whichever way your seat faces."),
+        Triple("calendar", "Summer shade, winter sun", "Winter is December to February."),
+        Triple("clock", "Notifications", "As your bus nears the stop, and a minute before the stop where you switch sides. Each goes away by itself after 5 minutes."),
+        Triple("pin", "Private", "Worked out on your phone, without your location."),
+        Triple("warning", "When there's no line", "At night, on the Carmelit, or when most of the ride is underground."),
+        Triple("star", "Good to know", "Assumes a clear sky, and can't see buildings, trees or curtains. Best with Kav's own routes; other planners may be less accurate."),
     )
 }

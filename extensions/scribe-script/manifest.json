@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "kind": "theme",
+  "name": "scribe-script",
+  "displayName": "Scribe Script",
+  "displayNameHe": "כתב הסופר",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "Kav exactly as it is, with Hebrew in Rashi script and English and numbers in American cursive. Fonts: Noto Rashi Hebrew and Playwrite US Trad (SIL Open Font License).",
+  "descriptionHe": "Kav בדיוק כמו שהיא, עם עברית בכתב רש״י, ואנגלית ומספרים בכתב רהוט אמריקאי. גופנים: Noto Rashi Hebrew ו-Playwrite US Trad (רישיון SIL Open Font).",
+  "icon": "icon.png",
+  "contributions": [],
+  "theme": {
+    "font": "fonts/ScribeScript.ttf"
+  }
+}

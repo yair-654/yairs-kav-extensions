@@ -51,13 +51,11 @@ class BestSeat : KavExtension {
         }
         register()
 
-        kav.settingsScreen(Kav.Screen { c, _ ->
-            val t = Texts(kav.locale() == "he")
-            Look.howItWorks(c, kav.ui(), t.howHeader, t.how)
-        })
+        val follow = Follow(kav, kav.context())
+        kav.settingsScreen(Kav.Screen { c, _ -> SettingsView(c, kav, prefs, follow).view() })
 
         prefs.onChange { redraw() }
-        Notices(kav.context(), kav, prefs, rides).install()
+        Notices(kav.context(), kav, prefs, rides, follow).install()
 
         // The underground stations are found in Kav's timetable once it has loaded, then every line is made again.
         var looks = 0

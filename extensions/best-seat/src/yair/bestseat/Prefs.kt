@@ -28,6 +28,7 @@ internal class Prefs(kav: Kav) {
 
     /** Told when the rider changes a setting, on a thread of Kav's. */
     fun onChange(listener: () -> Unit) { listeners += listener }
+    fun removeChange(listener: () -> Unit) { listeners -= listener }
 
     /** What to look for on a ride leaving at this time: by season, sun in December to February by Israel's date. */
     fun want(atSeconds: Long): Want = when (side) {

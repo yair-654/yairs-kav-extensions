@@ -35,7 +35,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 | Theme | What it does |
 |---|---|
 | **Handwritten** | Kav exactly as it is, with all its text in handwriting, in Hebrew and English. |
-| **Rashi Script** | Kav exactly as it is, with every Hebrew letter in Rashi script (כתב רש״י). English and numbers stay as they are. |
+| **Rashi Script** | Kav exactly as it is, with every Hebrew letter in Rashi script (כתב רש״י). Everything else stays in Kav's own font. |
 | **Scribe Script** | Kav exactly as it is, with Hebrew in Rashi script and English and numbers in American cursive (כתב הסופר). |
  
 ## Credits
@@ -48,6 +48,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 - [NOAA's Global Monitoring Laboratory](https://gml.noaa.gov/grad/solcalc/), whose solar calculator formulas Best Seat uses to place the sun.
 - [Playpen Sans Hebrew](https://github.com/TypeTogether/Playpen-Sans) by TypeTogether, the font of Handwritten (made a little thinner for Kav).
 - [Noto Rashi Hebrew](https://github.com/notofonts/hebrew) by the Noto Project, the font of Rashi Script (its Hebrew letters only).
+- [Open Sans](https://github.com/googlefonts/opensans) by the Open Sans Project, Kav's own font, which Rashi Script keeps for everything but Hebrew.
 - [Playwrite US Trad](https://github.com/TypeTogether/Playwrite) by TypeTogether, the English font of Scribe Script, joined with Noto Rashi Hebrew for its Hebrew (both adjusted for Kav).
 ## Issues and feedback
  

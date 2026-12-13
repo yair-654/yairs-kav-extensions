@@ -4,15 +4,15 @@
   "name": "rashi",
   "displayName": "Rashi Script",
   "displayNameHe": "כתב רש״י",
-  "version": "1.0.0",
-  "release": 1,
+  "version": "1.5.0",
+  "release": 2,
   "minKav": 48,
   "api": 5,
-  "description": "Kav exactly as it is, with every Hebrew letter in Rashi script. English and numbers stay as they are. Font: Noto Rashi Hebrew, Hebrew letters only (SIL Open Font License).",
-  "descriptionHe": "Kav בדיוק כמו שהיא, וכל האותיות העבריות בכתב רש״י. אנגלית ומספרים נשארים כמו שהם. גופן: Noto Rashi Hebrew, האותיות העבריות בלבד (רישיון SIL Open Font).",
+  "description": "Kav exactly as it is, with every Hebrew letter in Rashi script. Everything else stays in Kav's own font. Fonts: Noto Rashi Hebrew and Open Sans (SIL Open Font License).",
+  "descriptionHe": "Kav בדיוק כמו שהיא, וכל האותיות העבריות בכתב רש״י. כל השאר נשאר בגופן של Kav עצמה. גופנים: Noto Rashi Hebrew ו-Open Sans (רישיון SIL Open Font).",
   "icon": "icon.png",
   "contributions": [],
   "theme": {
-    "font": "fonts/RashiHebrew.ttf"
+    "font": "fonts/RashiScript.ttf"
   }
 }

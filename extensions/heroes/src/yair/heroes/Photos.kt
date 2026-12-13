@@ -3,6 +3,8 @@ package yair.heroes
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -104,10 +106,27 @@ internal class Photos(
             ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> 0f
         }
-        if (degrees == 0f) return bitmap
-        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
-        if (rotated !== bitmap) bitmap.recycle()
-        return rotated
+        val upright = if (degrees == 0f) bitmap else {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            rotated
+        }
+        return onWhite(upright)
+    }
+
+    /**
+     * A photo with see-through parts (a cropped PNG screenshot, say) on white: JPEG has no see-through, and would save
+     * those parts black, which could hide black text. A photo with none comes back as it is.
+     */
+    private fun onWhite(bitmap: Bitmap): Bitmap {
+        if (!bitmap.hasAlpha()) return bitmap
+        val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        Canvas(flat).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(bitmap, 0f, 0f, null)
+        }
+        bitmap.recycle()
+        return flat
     }
 
     private fun changed() { for (l in listeners) l() }

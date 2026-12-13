@@ -34,6 +34,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * volume button stops an insistent alert. With Ring, the phone's alarm sound plays as well, at the alarm volume the rider
  * set: Soldiers never changes a volume. The next reminder comes the chosen interval after "I'm awake".
  *
+ * It never rings or vibrates while its notification can't show (Kav's notifications off, or this reminder's turned
+ * off in Android's settings), since "I'm awake" is on the notification: it waits for the next reminder instead.
+ *
  * Every way it stops, checked: "I'm awake", the button, the setting, the trip's end or a new trip, Kav's trip file
  * being gone, the 5-minute limit in code and Android's own timeout on the notification (`setTimeoutAfter`), the end time
  * after arrival, and Soldiers being switched off or updated while it rings (see [alive]).
@@ -193,6 +196,15 @@ internal class StayAwake(
         if (activeTrip != null) schedule(minOf(System.currentTimeMillis() + config.interval * MINUTE, endAt))
     }
 
+    /** Notifications were turned off while a reminder rang: it stops, since nothing on screen could stop it. */
+    @Synchronized
+    private fun quietBlocked() {
+        if (ringUntil == 0L) return
+        kav.log("Stay awake: notifications were turned off, so this reminder stops")
+        quiet()
+        if (activeTrip != null) schedule(minOf(System.currentTimeMillis() + config.interval * MINUTE, endAt))
+    }
+
     /** "I'm awake": this reminder stops, and the next comes the chosen interval from now. */
     @Synchronized
     private fun awake() {
@@ -216,6 +228,12 @@ internal class StayAwake(
         // Walking: awake, plainly. The reminder waits for the next wait or ride (see stepChanged); an alarm still
         // checks again an interval from now, in case Kav doesn't say.
         if (walking()) { setTimers(minOf(now + config.interval * MINUTE, endAt)); return }
+        // A reminder that can't show its notification has no "I'm awake" to stop it: it doesn't ring or vibrate at all.
+        if (!canShow()) {
+            kav.log("Stay awake: notifications are off for Kav or for its reminders, so this reminder doesn't ring")
+            schedule(minOf(now + config.interval * MINUTE, endAt), log = false)
+            return
+        }
         lastFire = now
         ringUntil = minOf(now + RING, endAt)
         lastPost = 0L
@@ -235,6 +253,7 @@ internal class StayAwake(
                 System.currentTimeMillis() >= ringUntil -> true
                 tripOver() -> { stop("the trip is over"); return }
                 walking() -> { quietForWalk(); return }
+                !canShow() -> { quietBlocked(); return }
                 else -> false
             }
         }
@@ -410,6 +429,23 @@ internal class StayAwake(
             .build()
         n.flags = n.flags or Notification.FLAG_INSISTENT
         notifications.notify(NOTIFICATION_ID, n)
+    }
+
+    /**
+     * Whether a reminder's notification, with its "I'm awake", can show now: Kav may post notifications, they aren't
+     * turned off for Kav, and the rider hasn't turned off this reminder's channel. A channel not made yet will be, at
+     * high importance, when the reminder posts.
+     */
+    private fun canShow(): Boolean = try {
+        when {
+            Build.VERSION.SDK_INT >= 33 &&
+                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> false
+            !notifications.areNotificationsEnabled() -> false
+            else -> notifications.getNotificationChannel(if (config.vibrateOn) CHANNEL_BUZZ else CHANNEL_STILL)
+                ?.let { it.importance != NotificationManager.IMPORTANCE_NONE } ?: true
+        }
+    } catch (e: Exception) {
+        false
     }
 
     /** The channel for "Nonstop vibration" on or off. Its lock-screen setting is fixed when Android first makes it. */

@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
 import kav.kavapp.api.Kav
 import org.json.JSONArray
 import org.json.JSONObject
@@ -101,7 +102,11 @@ internal class Screens(
         return frame
     }
 
-    /** Opens Zuzu at once, with a button to open it again for a rider who comes back here. */
+    /**
+     * Opens Zuzu at once. While Kav is in front, this page closes first (Kav's own Back), so coming back from Zuzu lands
+     * where Kav was, not here; Back goes before Zuzu opens because Kav ignores its pages' Back once it's behind another
+     * app. If Kav isn't in front, the page stays, with a button to open Zuzu again.
+     */
     private fun zuzu(c: Context): View {
         val t = Texts.of(kav)
         val ui = kav.ui()
@@ -117,7 +122,15 @@ internal class Screens(
             override fun onViewAttachedToWindow(v: View) {
                 if (opened) return
                 opened = true
-                Zuzu.open(v.context)
+                v.post {
+                    val activity = v.context.activity()
+                    if (v.isAttachedToWindow && activity != null && activity.hasWindowFocus()) {
+                        @Suppress("DEPRECATION") activity.onBackPressed()
+                        if (!Zuzu.open(activity)) Toast.makeText(activity, t.couldntOpenZuzu, Toast.LENGTH_LONG).show()
+                    } else {
+                        Zuzu.open(v.context)
+                    }
+                }
             }
             override fun onViewDetachedFromWindow(v: View) {}
         })

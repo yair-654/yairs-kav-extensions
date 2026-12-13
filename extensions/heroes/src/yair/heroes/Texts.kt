@@ -120,4 +120,5 @@ internal class Texts(private val he: Boolean) {
     )
     val openingZuzu get() = t("Opening Zuzu…", "פותחים את זוזו…")
     val openZuzu get() = t("Open Zuzu", "פתיחת זוזו")
+    val couldntOpenZuzu get() = t("Couldn't open Zuzu", "לא הצלחנו לפתוח את זוזו")
 }

@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "name": "my-journeys",
+  "displayName": "My Journeys",
+  "displayNameHe": "המסעות שלי",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 54,
+  "api": 5,
+  "description": "Looks back on your trips: where you went, your lines, stops and towns, how far and how long, on a map of your own. Every week, month and year has a recap that plays like a story, with a song and pictures to share. To start, turn on \"Follow your trips\" on its page, then tap Start on your trips in Kav. Old trips can be added too, as a rough estimate.",
+  "descriptionHe": "מביט אחורה על הנסיעות שלכם: לאן נסעתם, הקווים, התחנות והיישובים, כמה רחוק וכמה זמן, על מפה משלכם. לכל שבוע, חודש ושנה יש סיכום שרץ כמו סטורי, עם שיר ותמונות לשיתוף. כדי להתחיל, הפעילו את \"מעקב אחרי הנסיעות שלכם\" בעמוד שלו, ולחצו על התחלה בנסיעות שלכם ב-Kav. אפשר להוסיף גם נסיעות ישנות, כהערכה גסה.",
+  "icon": "icon.png",
+  "issues": "https://github.com/yair-654/yairs-kav-extensions/issues",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "yair.myjourneys.MyJourneys"
+  },
+  "adds": [
+    "location",
+    "notifications",
+    "settings"
+  ],
+  "contributions": [
+    {
+      "id": "screens",
+      "capability": "page.provide"
+    },
+    {
+      "id": "home",
+      "capability": "slot.home"
+    },
+    {
+      "id": "follow",
+      "capability": "trips.follow"
+    },
+    {
+      "id": "history",
+      "capability": "trips.history"
+    }
+  ],
+  "pages": [
+    {
+      "id": "journeys",
+      "title": {
+        "en": "Journeys",
+        "he": "מסעות"
+      },
+      "tab": true,
+      "icon": "tab.png"
+    }
+  ],
+  "settings": [
+    {
+      "key": "ready",
+      "type": "toggle",
+      "label": {
+        "en": "Notify when a monthly or yearly recap is ready",
+        "he": "להודיע כשסיכום חודשי או שנתי מוכן"
+      },
+      "default": true
+    },
+    {
+      "key": "home",
+      "type": "toggle",
+      "label": {
+        "en": "Show a card on Home",
+        "he": "הצגת כרטיס במסך הבית"
+      },
+      "default": false
+    }
+  ],
+  "reasons": {
+    "trips.follow": {
+      "en": "Keeps each trip you Start: its lines, stops and times",
+      "he": "שומר כל נסיעה שמתחילים: הקווים, התחנות והזמנים"
+    },
+    "trips.history": {
+      "en": "Only to offer your past searches as old trips. You tick the ones you took",
+      "he": "רק כדי להציע חיפושים קודמים כנסיעות ישנות. אתם מסמנים מה באמת נסעתם"
+    },
+    "slot.home": {
+      "en": "Only if you turn it on in its settings: your month so far",
+      "he": "רק אם תפעילו את זה בהגדרות שלו: החודש שלכם עד עכשיו"
+    },
+    "notifications": {
+      "en": "At most one a month, when a recap is ready",
+      "he": "לכל היותר אחת בחודש, כשסיכום מוכן"
+    },
+    "settings": {
+      "en": "Old trips, a copy of your trips, and deleting them",
+      "he": "נסיעות ישנות, עותק של הנסיעות שלכם ומחיקה"
+    },
+    "data": {
+      "en": "Your trips, only on this phone",
+      "he": "הנסיעות שלכם, רק בטלפון הזה"
+    },
+    "native": {
+      "en": "If you choose to, it also reads Kav's ride history on your phone",
+      "he": "אם תבחרו, הוא קורא גם את היסטוריית הנסיעות של Kav בטלפון"
+    },
+    "location": {
+      "en": "Only during a trip you Started, to check you were really on board. No extra battery",
+      "he": "רק במהלך נסיעה שהתחלתם, כדי לבדוק שבאמת הייתם על הקו. בלי עוד סוללה"
+    }
+  }
+}

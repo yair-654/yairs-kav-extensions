@@ -23,19 +23,25 @@ class KavBridge(private val kav: Kav) {
         }
     }
 
-    /** A ministry stop from Kav's timetable: where it is and its town (as Kav shows town names; "" when it has none). */
-    class Stop(val lat: Double, val lon: Double, val town: String)
+    /** A ministry stop from Kav's timetable: where it is, and its town's number in Towns (0: none near). */
+    class Stop(val lat: Double, val lon: Double, val town: Int)
 
     private val stops = HashMap<Int, Stop>()
-    private val towns = HashMap<String, String>()
+    private val towns = HashMap<String, Int>()
+
+    /** Whether Kav's timetable has loaded (it answers nothing until then). */
+    fun timetableReady(): Boolean = try { kav.stops("""{"code": 0, "limit": 1}""") != null } catch (e: Exception) { false }
 
     /** A ministry stop from Kav's timetable, or null (no timetable yet, or an unknown stop). */
     fun stop(code: Int): Stop? {
         if (code <= 0) return null
         synchronized(stops) { stops[code]?.let { return it } }
         val found = try {
-            val answer = kav.stops(JSONObject().put("code", code).put("limit", 1).toString()) ?: return null
-            read(JSONArray(answer)) ?: return null
+            val s = JSONArray(kav.stops(JSONObject().put("code", code).put("limit", 1).toString()) ?: return null).optJSONObject(0) ?: return null
+            val la = s.optDouble("lat", 0.0)
+            val lo = s.optDouble("lon", 0.0)
+            if (la == 0.0 && lo == 0.0) return null
+            Stop(la, lo, townOf(code, city(s), la, lo))
         } catch (e: Exception) {
             kav.log("can't read stop $code from Kav's timetable: $e")
             return null
@@ -44,19 +50,28 @@ class KavBridge(private val kav: Kav) {
         return found
     }
 
+    /** A stop's town: a station's from the list, else the one the timetable names, else the nearest. */
+    private fun townOf(code: Int, city: String, lat: Double, lon: Double): Int =
+        Towns.ofStation(code).takeIf { it > 0 } ?: Towns.called(city, lat, lon).takeIf { it > 0 } ?: Towns.near(lat, lon)
+
+    private fun city(s: JSONObject) = if (s.isNull("city")) "" else s.optString("city").trim()
+
     /**
-     * Kav's town for a place with no stop of its own (the rider's location, a saved place): the town of the nearest
-     * stop in Kav's timetable, when one is within 500 m; "" otherwise.
+     * The town of a place with no stop of its own (the rider's location, a saved place): the nearest stop's, so a home
+     * in Herzliya is in Herzliya though a kibbutz's middle is nearer; with no stop within 1.5 km, the nearest town. 0
+     * when none is near.
      */
-    fun townNear(lat: Double, lon: Double): String {
+    fun townNear(lat: Double, lon: Double): Int {
         val key = String.format(java.util.Locale.US, "%.3f,%.3f", lat, lon)
         synchronized(towns) { towns[key]?.let { return it } }
         val town = try {
-            val answer = kav.stops(JSONObject().put("near", JSONArray().put(lat).put(lon)).put("limit", 1).toString()) ?: return ""
+            val answer = kav.stops(JSONObject().put("near", JSONArray().put(lat).put(lon)).put("limit", 1).toString())
+                ?: return Towns.near(lat, lon)   // no timetable yet: not kept, it's asked again next time
             val s = JSONArray(answer).optJSONObject(0)
-            if (s != null && s.optDouble("metres", 1e9) <= 500) s.optString("city").trim().takeIf { it != "null" } ?: "" else ""
+            if (s != null && s.optDouble("metres", 1e9) <= 1_500) townOf(s.optInt("code"), city(s), s.optDouble("lat"), s.optDouble("lon"))
+            else Towns.near(lat, lon)
         } catch (e: Exception) {
-            ""
+            return Towns.near(lat, lon)
         }
         synchronized(towns) { towns[key] = town }
         return town
@@ -66,20 +81,5 @@ class KavBridge(private val kav: Kav) {
     fun hebrewPlaceNames(): Boolean {
         val names = runCatching { JSONObject(kav.prefs()).optString("stopNames") }.getOrDefault("")
         return if (names == "he" || names == "en") names == "he" else kav.locale() == "he"
-    }
-
-    /**
-     * A place's town as the rider should see it: its own locality from the built-in list (the village, not Kav's
-     * regional council), in the language of the rider's stop names; else Kav's town as it is; "" when neither.
-     */
-    fun town(kavTown: String, lat: Double, lon: Double): String =
-        Localities.of(kavTown, lat, lon)?.name(hebrewPlaceNames()) ?: kavTown
-
-    private fun read(arr: JSONArray): Stop? {
-        val s = arr.optJSONObject(0) ?: return null
-        val la = s.optDouble("lat", 0.0)
-        val lo = s.optDouble("lon", 0.0)
-        if (la == 0.0 && lo == 0.0) return null
-        return Stop(la, lo, s.optString("city").trim().takeIf { it != "null" } ?: "")
     }
 }

@@ -35,6 +35,9 @@ object IMS {
 
     const val EXTREMELY_COLD = 1590
     const val FROST = 1300
+    const val EXTREMELY_HOT = 1580
+    const val SANDSTORMS = 1010
+    const val HEAVY_SNOW = 1520
 
     /**
      * IMS's weather codes with IMS's own words, (Hebrew, English), from ims.gov.il/he/weather_codes. Used until that
@@ -89,10 +92,10 @@ object IMS {
         }
     }
 
-    /** Within Cold, which is worse: extremely cold (0), then frost (1), then cold (2). Only asked for a Cold code. */
-    fun coldRank(code: Int): Int = when (code) {
-        EXTREMELY_COLD -> 0
-        FROST -> 1
+    /** Within one kind, which is worse (0 first): extremely cold, frost, cold; extremely hot, hot; sandstorms, dust; heavy snow, snow. */
+    fun rankInKind(code: Int): Int = when (code) {
+        EXTREMELY_COLD, EXTREMELY_HOT, SANDSTORMS, HEAVY_SNOW -> 0
+        FROST, 1060 -> 1
         else -> 2
     }
 
@@ -124,8 +127,8 @@ object IMS {
     /**
      * The forecast endpoint answers { "data": { "<yyyy-mm-dd>": { "daily": {...}, "hourly": { "HH": {...} } } } },
      * day keys in Israel time. Hourly fields used: forecast_time ("yyyy-MM-dd HH:mm:ss", Israel time), temperature,
-     * weather_code, rain_chance, relative_humidity, wind_speed, wind_direction_id, gust_speed, u_v_index,
-     * heat_stress, wind_chill. Daily: minimum_temperature, maximum_temperature, weather_code, maximum_uvi.
+     * weather_code, rain_chance, rain (mm), relative_humidity, wind_speed, wind_direction_id, gust_speed, u_v_index,
+     * wind_chill. Daily: minimum_temperature, maximum_temperature, weather_code, maximum_uvi.
      */
     fun parseForecast(body: String, lid: Int): Forecast? = try {
         val root = JSONObject(body).getJSONObject("data")

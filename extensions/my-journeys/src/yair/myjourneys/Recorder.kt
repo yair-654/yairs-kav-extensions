@@ -12,31 +12,43 @@ import kotlin.math.roundToInt
  * the rider really was on board. What is known so far is kept on the phone after every event: Kav can close at any
  * moment, and tells the trip again ("start") when it opens.
  *
- * Kav says nothing when a trip ends while its screen is closed. Such a trip is finished at the next chance, with the
- * rides that were seen.
+ * With its screen closed Kav says little: not each step, and, up to Kav 5.5, not the end. Kav's own note of the trip
+ * (Journal) fills that in. A trip finished that way is kept so it can go on, as the same trip, should Kav tell more of it.
  */
-internal class Recorder(private val store: Store, private val townOf: (Int, Double, Double) -> Int, private val log: (String) -> Unit) {
+internal class Recorder(private val store: Store, private val townOf: (Int, Double, Double) -> Int, private val journal: Journal? = null, private val log: (String) -> Unit) {
 
     /** One of Kav's events. now: seconds since 1970. */
     @Synchronized fun event(e: JSONObject, now: Long) {
         val kind = e.optString("event")
         if (kind == "shown") return
-        var t = store.underWay()
         val trip = e.optJSONObject("trip") ?: return
         val step = e.optJSONObject("step") ?: return
         val steps = e.optJSONArray("steps") ?: JSONArray()
-        val sameTrip = t != null && t.optString("from") == e.optString("from") &&
-            (t.optString("to") == e.optString("to") || kind == "replan") && now - t.optLong("seen") < RESUME_S
-        if (t != null && !sameTrip && kind != "end") {
-            // A trip's destination can change on the way, which is still the same trip; anything else is another one.
-            if (kind == "start" || now - t.optLong("seen") >= RESUME_S) { finish(t, now, null); t = null }
+        val key = key(trip)
+        var held = store.underWay()
+        if (held == null) store.last()?.let { l ->
+            // The trip finished without being told its end, after all still going, or told its end now: the same trip goes on.
+            if (l.optString("key") != key || now - l.optLong("seen") >= RESUME_S) { if (kind != "end") store.setLast(null) }
+            else if (l.optBoolean("deleted")) return
+            else { store.reopen(l); held = l; log("Trip goes on") }
         }
-        if (t == null) {
-            if (kind == "end") return
-            t = JSONObject().put("began", now).put("from", e.optString("from")).put("plan", trip.optLong("arr"))
-                .put("rides", JSONArray()).put("walk", 0).put("index", -1).put("shape", shape(steps))
-                .put("start", end(trip, first = true)?.json())
+        held?.let { h ->
+            val from = h.optString("from") == e.optString("from"); val to = h.optString("to") == e.optString("to")
+            // Told from its start again, it's the same trip when its rides are; the same way home an hour later is another one.
+            val another = kind != "end" && when {
+                now - h.optLong("seen") >= RESUME_S -> true
+                kind == "start" -> if (h.has("key")) h.optString("key") != key else !(from && to)
+                // Another trip Started while this one was under way is told as a new route, with neither end the same.
+                kind == "replan" -> !from && !to
+                else -> false
+            }
+            if (another) { over(h, now); store.setLast(null); held = null }
         }
+        if (held == null && kind == "end") return
+        val t = held ?: JSONObject().put("began", now).put("from", e.optString("from")).put("plan", trip.optLong("arr"))
+            .put("rides", JSONArray()).put("walk", 0).put("index", -1).put("shape", shape(steps))
+            .put("start", end(trip, first = true)?.json())
+        t.put("key", key)
         tail(trip)?.let { t.put("tail", it) }
         t.put("to", e.optString("to")).put("seen", now).put("eta", e.optLong("eta"))
         end(trip, first = false)?.let { t.put("end", it.json()) }
@@ -49,12 +61,14 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
             val rides = t.getJSONArray("rides")
             for (i in 0 until rides.length()) rides.getJSONObject(i).put("step", -1)
             t.put("walk", walked(t)).remove("walks")
-            t.put("shape", shape(steps))
+            t.put("shape", shape(steps)).remove("chose")
         } else if (index < last) back(t, index) else if (last >= 0) {
             for (i in last until index) passed(t, steps, trip, i, now, i == last)
         }
         t.put("index", index)
-        at(t, step, index, now, fresh || kind == "step")
+        // The way itself, to know what was passed while Kav says nothing.
+        if (journal != null && t.optString("way") != key + t.optString("shape")) { store.setWay(JSONObject().put("trip", trip).put("steps", steps)); t.put("way", key + t.optString("shape")) }
+        at(t, step, index, now, fresh || kind == "step", trip)
 
         if (kind == "end") finish(t, now, e.optString("reason")) else store.setUnderWay(t)
     }
@@ -114,13 +128,82 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
 
     @Synchronized fun going(): Boolean = store.underWay() != null
 
+    /** Whether Kav's own note of this trip was seen: only then does its absence mean anything. */
+    @Synchronized fun noted(): Boolean = store.underWay()?.optBoolean("noted") == true
+
+    /** When Kav reckons the trip under way gets there. 0 with none. */
+    @Synchronized fun due(): Long = store.underWay()?.optLong("eta") ?: 0
+
+    /**
+     * How the trip under way is doing, from Kav's own note of it: the steps Kav didn't tell, and its end. sure: Kav had its
+     * time to tell the end itself; without it, the note has to be gone twice in a row.
+     */
+    @Synchronized fun look(now: Long, sure: Boolean = false) {
+        val t = store.underWay() ?: return
+        val at = journal?.written() ?: 0
+        if (at > 0) {
+            missed = 0
+            if (!t.optBoolean("noted")) { t.put("noted", true); store.setUnderWay(t) }
+            if (at != looked) {
+                looked = at
+                val n = journal!!.read()
+                // Kav forgets a trip three hours after its time, and may have been closed ever since.
+                if (n != null && now > maxOf(n.arr, at) + RESUME_S) { over(t, now); return }
+                if (n != null) catchUp(t, n, at)
+            }
+            store.underWay()?.put("going", now)
+        } else if (t.optBoolean("noted")) {
+            if (missed == 0L) missed = now
+            if (sure || now - missed >= SURE_S) { missed = 0; over(t, now); return }
+        }
+        sweep(now)
+    }
+    private var looked = 0L
+    private var missed = 0L
+
+    /** The step in Kav's note, when Kav moved the trip on without telling. at: when it did. */
+    private fun catchUp(t: JSONObject, n: Journal.Note, at: Long) {
+        val index = t.optInt("index", -1); val seen = t.optLong("seen")
+        if (n.cut || n.step == index || at < seen || at == seen && n.step < index) return
+        val way = store.way() ?: return
+        val trip = way.optJSONObject("trip") ?: return; val steps = way.optJSONArray("steps") ?: return
+        if (t.optString("way") != key(trip) + shape(steps) || trip.optLong("dep") != n.dep) return
+        val s = steps.optJSONObject(n.step) ?: return
+        event(JSONObject().put("event", "step").put("from", t.optString("from")).put("to", t.optString("to")).put("trip", trip).put("steps", steps).put("eta", t.optLong("eta"))
+            .put("step", JSONObject(s.toString()).put("index", n.step).put("leg", leg(t, trip, s.optInt("legIndex", -1)) ?: JSONObject.NULL)), at)
+    }
+
+    /** The leg of a ride or a wait: the line the rider chose there, else the plan's. */
+    private fun leg(t: JSONObject, trip: JSONObject, i: Int): JSONObject? = t.optJSONObject("chose")?.optJSONObject("$i") ?: trip.optJSONArray("legs")?.optJSONObject(i)
+
+    /** What tells a trip from another: when it leaves, and when each of its rides does, as planned. */
+    private fun key(trip: JSONObject): String {
+        val legs = trip.optJSONArray("legs") ?: JSONArray()
+        return trip.optLong("dep").toString() + (0 until legs.length()).map { legs.getJSONObject(it) }.filter { it.optString("kind") == "ride" }.joinToString("") { "|" + it.optLong("dep") }
+    }
+
+    /** A trip whose end Kav didn't tell, ended as near as can be known. */
+    private fun over(t: JSONObject, now: Long) {
+        val going = t.optLong("going")
+        when {
+            // It had got there.
+            t.optLong("there") > 0 -> finish(t, t.optLong("there"), "arrived", untold = true)
+            // Seen going on a moment before: the rider ended it, from Kav's notification.
+            going > 0 && now - going <= JUST_S -> finish(t, maxOf(going, t.optLong("seen")), "ended", untold = true)
+            else -> finish(t, now, null, untold = true)
+        }
+    }
+
+    /** The end of the trip under way, for a Kav whose note was never seen: it was asked, and has no trip. */
+    @Synchronized fun none(now: Long) { store.underWay()?.let { over(it, now) } }
+
     /** Whether the last places found were all away from the line, for a while: the rider got off before their stop. */
     private fun left(x: JSONObject) = x.optInt("tail") >= 4 && x.has("onAt") && x.optLong("t1") - x.optLong("onAt") >= 3 * 60 && x.optDouble("along") < .95
 
     /** A trip Kav stopped telling about: finished once it can't be told again. */
     @Synchronized fun sweep(now: Long) {
-        val t = store.underWay() ?: return
-        if (now > maxOf(t.optLong("seen"), t.optLong("eta")) + RESUME_S) finish(t, now, null)
+        val t = store.underWay() ?: run { if (store.last()?.let { now - it.optLong("seen") >= RESUME_S } == true) store.setLast(null); return }
+        if (now > maxOf(t.optLong("seen"), t.optLong("going"), t.optLong("eta")) + RESUME_S) over(t, now)
     }
 
     private fun shape(steps: JSONArray) = (0 until steps.length()).joinToString(",") {
@@ -129,8 +212,13 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
 
     // The step the rider is on
 
-    private fun at(t: JSONObject, step: JSONObject, index: Int, now: Long, live: Boolean) {
+    private fun at(t: JSONObject, step: JSONObject, index: Int, now: Long, live: Boolean, trip: JSONObject) {
         val leg = step.optJSONObject("leg")
+        // Another line than the plan's, which the rider chose there.
+        val i = step.optInt("legIndex", -1)
+        if (leg != null && i >= 0 && step.optString("kind").let { it == "wait" || it == "ride" })
+            if (trip.optJSONArray("legs")?.optJSONObject(i)?.let { same(it, leg) } != false) t.optJSONObject("chose")?.remove("$i")
+            else (t.optJSONObject("chose") ?: JSONObject().also { t.put("chose", it) }).put("$i", slim(leg))
         val rides = t.getJSONArray("rides")
         val open = (rides.length() - 1).takeIf { it >= 0 }?.let { rides.getJSONObject(it) }?.takeIf { !it.has("off") }
         // When they got there: told as it happens, now; told late (Kav was closed), no later than Kav reckoned.
@@ -166,7 +254,7 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
             "walk" -> (t.optJSONObject("walks") ?: JSONObject().also { t.put("walks", it) }).put("$i", walk(steps, trip, i))
             "ride" -> if (!wasOn) {
                 // Kav moved past it between two events (its screen was closed): by its own times.
-                val leg = trip.optJSONArray("legs")?.optJSONObject(s.optInt("legIndex", -1)) ?: return
+                val leg = leg(t, trip, s.optInt("legIndex", -1)) ?: return
                 val off = minOf(now, time(leg, "arr", now))
                 val on = minOf(off, time(leg, "dep", off))
                 t.getJSONArray("rides").put(JSONObject().put("leg", slim(leg)).put("step", i).put("on", on).put("off", off).put("wait", waited(t, on)))
@@ -232,10 +320,10 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
 
     // The end
 
-    /** reason: Kav's ("arrived", "ended"), or null for a trip Kav stopped telling about. */
-    private fun finish(t: JSONObject, now: Long, reason: String?) {
-        store.setUnderWay(null)
-        val seen = t.optLong("seen")
+    /** reason: Kav's ("arrived", "ended"), or null for a trip Kav stopped telling about. untold: Kav didn't say it ended. */
+    private fun finish(t: JSONObject, now: Long, reason: String?, untold: Boolean = false) {
+        store.ended(if (untold && t.has("key")) t else null)
+        val seen = maxOf(t.optLong("seen"), t.optLong("going"))
         val list = t.getJSONArray("rides")
         val rides = ArrayList<Ride>()
         var partly = false
@@ -320,6 +408,10 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
     companion object {
         /** Kav itself keeps a trip it stopped following this long. */
         const val RESUME_S = 3 * 3600L
+        /** Kav's note gone this long without a word: the trip is over. */
+        const val SURE_S = 2L
+        /** Seen going on this long ago is as good as just now. */
+        const val JUST_S = 3 * 60L
         const val NEARLY_S = 4 * 60L
         const val LEAVE_S = 30 * 60L
         /** This much later than planned at the end, after the last ride, is no walk any more. */

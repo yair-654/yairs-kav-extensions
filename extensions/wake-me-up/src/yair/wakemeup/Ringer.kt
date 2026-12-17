@@ -29,7 +29,9 @@ import kotlin.random.Random
  * One alarm: the stop it's about, and the number to type when that's how it stops. Kind: RIDE, your stop is coming;
  * MISSED, you rode past it; WAIT, the ride you wait for is coming.
  */
-class Ring(val key: String, val stopName: String, val line: String, val test: Boolean, val kind: Kind = Kind.RIDE) {
+/** train: a train ride (GTFS route type 2). Kav gives a train's own number where a bus has its line number. */
+class Ring(val key: String, val stopName: String, val line: String, val test: Boolean, val kind: Kind = Kind.RIDE,
+           val train: Boolean = false) {
     enum class Kind { RIDE, MISSED, WAIT }
     val missed: Boolean get() = kind == Kind.MISSED
     val code: String = (1000 + Random.nextInt(9000)).toString()
@@ -275,7 +277,7 @@ class Ringer(private val core: Core) {
 
     fun title(r: Ring): String = when (r.kind) {
         Ring.Kind.MISSED -> core.t("You missed your stop", "פספסת את התחנה")
-        Ring.Kind.WAIT -> core.t("Your ride is coming!", "הקו שלך מגיע!")
+        Ring.Kind.WAIT -> if (r.train) core.t("Your train is coming!", "הרכבת שלך מגיעה!") else core.t("Your ride is coming!", "הקו שלך מגיע!")
         Ring.Kind.RIDE -> core.t("Your stop!", "התחנה שלך!")
     }
 
@@ -285,7 +287,16 @@ class Ringer(private val core: Core) {
 
     fun where(r: Ring): String {
         val stop = r.stopName.ifBlank { core.t("your stop", "התחנה שלך") }
-        return if (r.line.isBlank()) stop else "$stop · " + core.t("Line ${r.line}", "קו ${r.line}")
+        val what = lineLabel(r) ?: return stop
+        return "$stop · $what"
+    }
+
+    /** "Line 37"; for a train, "Train 116" (its number) before boarding and just "Train" when getting off; null for none. */
+    fun lineLabel(r: Ring): String? = when {
+        r.train && r.kind == Ring.Kind.WAIT && r.line.isNotBlank() -> core.t("Train ${r.line}", "רכבת ${r.line}")
+        r.train -> core.t("Train", "רכבת")
+        r.line.isBlank() -> null
+        else -> core.t("Line ${r.line}", "קו ${r.line}")
     }
 
     private fun broadcast(action: String, code: Int): PendingIntent =

@@ -22,6 +22,8 @@ class Target(
     val lon: Double,
     val road: Road?,
     var arrives: Long,
+    /** A train ride: its "line" is the train's own number. */
+    val train: Boolean = false,
 ) {
     /** Kav's navigation moved on from this ride. Kav does that as the phone reaches the stop, before you're off. */
     var kavPast = false
@@ -48,6 +50,7 @@ class Waiting(
     val line: String,
     val planned: Long,
     var live: Long,
+    val train: Boolean = false,
 ) {
     var askedAt = 0L
 }
@@ -88,12 +91,22 @@ class RideWatcher(private val core: Core) : LocationListener {
     val followSeen: Boolean get() = store.getBoolean("followSeen", false)
 
     /**
-     * Whether "Follow your trips" is on now. Kav's API can't say, so it reads Kav's own record of the rider's switch
+     * Whether "Follow your trips" is on now. First Kav's own answer (kav.allows, from Kav's extension-switches change);
+     * a Kav without it has no such method, so then it reads Kav's own record of the rider's switch
      * (uk.noammm.kav.ext.TripAccess.allows, through Kav's class loader; read only, nothing hooked or changed), as
      * Soldiers does. If a Kav update renames it: whether a trip event ever came (followSeen), as before.
      */
     val followOn: Boolean
         get() {
+            if (!publicFailed) {
+                try {
+                    val m = publicAllows ?: core.kav.javaClass.getMethod("allows", String::class.java).also { publicAllows = it }
+                    return m.invoke(core.kav, "trips.follow") as Boolean
+                } catch (x: Throwable) {
+                    // NoSuchMethodException or a LinkageError on a Kav without it: the old way from now on.
+                    publicFailed = true
+                }
+            }
             try {
                 val m = allowsMethod ?: run {
                     val c = Class.forName("uk.noammm.kav.ext.TripAccess", true, core.kav.kavClassLoader())
@@ -111,6 +124,8 @@ class RideWatcher(private val core: Core) : LocationListener {
     @Volatile private var allowsMethod: java.lang.reflect.Method? = null
     @Volatile private var allowsOwner: Any? = null
     @Volatile private var allowsFailed = false
+    @Volatile private var publicAllows: java.lang.reflect.Method? = null
+    @Volatile private var publicFailed = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -165,7 +180,7 @@ class RideWatcher(private val core: Core) : LocationListener {
         if (t == null || t.key != key) {
             // A new ride: you got off the last one, so its alarm stops.
             release("next ride")
-            t = Target(key, name, line, lat, lon, Road.of(leg.optString("shape")), 0)
+            t = Target(key, name, line, lat, lon, Road.of(leg.optString("shape")), 0, train = leg.optInt("mode", -1) == 2)
             val minutes = core.prefs.minMinutes
             val planned = leg.optLong("arr", 0) - leg.optLong("dep", 0)
             t.skip = minutes > 0 && planned in 1 until minutes * 60L
@@ -338,7 +353,7 @@ class RideWatcher(private val core: Core) : LocationListener {
         val w = waiting
         if (w == null || w.key != key) {
             stopWaiting("another ride")
-            waiting = Waiting(key, stopRef, name, line, planned, live)
+            waiting = Waiting(key, stopRef, name, line, planned, live, train = leg.optInt("mode", -1) == 2)
             ticking()
         } else if (num(leg, "liveDep") > 0) {
             w.live = live
@@ -384,7 +399,7 @@ class RideWatcher(private val core: Core) : LocationListener {
             try { core.kav.alarm(ALARM_WAIT, 0) } catch (x: Exception) {}
             if (left < -60) { core.kav.log("not ringing: your ride already left"); return }
             core.kav.log("ringing: line ${w.line} is coming, ${left}s by its live time")
-            core.ringer.ring(Ring(w.key, w.stopName, w.line, test = false, kind = Ring.Kind.WAIT))
+            core.ringer.ring(Ring(w.key, w.stopName, w.line, test = false, kind = Ring.Kind.WAIT, train = w.train))
         }
     }
 
@@ -398,7 +413,8 @@ class RideWatcher(private val core: Core) : LocationListener {
     /** Sure you're still riding past your stop: on the line's live vehicle, well past the stop. */
     private fun watchMissed(t: Target, straight: Float?) {
         val f = fresh()
-        if (t.line.isBlank() || f == null || straight == null) { t.matches = 0; return }
+        // A train's "line" is its own number, which buses can share: Kav's live vehicles by line can't tell them apart.
+        if (t.train || t.line.isBlank() || f == null || straight == null) { t.matches = 0; return }
         val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - t.askedAt < VEHICLE_EVERY_MS) return
         t.askedAt = nowMs
@@ -425,7 +441,7 @@ class RideWatcher(private val core: Core) : LocationListener {
                 if (t.matches >= MISSED_MATCHES && past && !fired(missedKey(t)) && !userStopped(t.key)) {
                     markFired(missedKey(t))
                     core.kav.log("missed the stop: on line ${t.line}'s vehicle, ${now?.toInt()} m past")
-                    core.ringer.ring(Ring(missedKey(t), t.stopName, t.line, test = false, kind = Ring.Kind.MISSED))
+                    core.ringer.ring(Ring(missedKey(t), t.stopName, t.line, test = false, kind = Ring.Kind.MISSED, train = t.train))
                 }
             }
         }
@@ -443,7 +459,7 @@ class RideWatcher(private val core: Core) : LocationListener {
         markFired(t.key)
         try { core.kav.alarm(ALARM_RIDE, 0) } catch (x: Exception) {}
         core.kav.log("ringing: $why")
-        core.ringer.ring(Ring(t.key, t.stopName, t.line, test = false))
+        core.ringer.ring(Ring(t.key, t.stopName, t.line, test = false, train = t.train))
     }
 
     /** The rider stopped this alarm themselves: no "you missed it" afterwards. */

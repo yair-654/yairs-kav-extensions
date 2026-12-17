@@ -349,7 +349,8 @@ internal class OldTrips(private val app: Context, private val kav: Kav, private 
 
 /** Stops in Kav's timetable on the phone, by name, number or place. */
 internal class Stops(private val kav: Kav) {
-    private class Stop(val name: String, val he: String, val lat: Double, val lon: Double, val code: Int, val city: String, val mode: Int) {
+    /** en: "" in a Kav that doesn't say it (up to 5.5). */
+    private class Stop(val name: String, val he: String, val en: String, val lat: Double, val lon: Double, val code: Int, val city: String, val mode: Int) {
     }
 
     /** The town the timetable says; a train station's from the list of them; with neither, that of the nearest stop that has one. */
@@ -366,7 +367,7 @@ internal class Stops(private val kav: Kav) {
         kav.stops(q.toString())?.let { s ->
             val a = JSONArray(s)
             (0 until a.length()).map { a.getJSONObject(it) }.map {
-                Stop(it.optString("name"), it.optString("nameHe"), it.optDouble("lat"), it.optDouble("lon"), it.optInt("code"), it.optString("city"), it.optInt("mode"))
+                Stop(it.optString("name"), it.optString("nameHe"), it.optString("nameEn"), it.optDouble("lat"), it.optDouble("lon"), it.optInt("code"), it.optString("city"), it.optInt("mode"))
             }
         }
     } catch (e: Throwable) { null }
@@ -381,15 +382,15 @@ internal class Stops(private val kav: Kav) {
     @Synchronized private fun named(name: String, train: Boolean): List<Stop> = if (name.isEmpty()) emptyList() else names["$train|$name"] ?: run {
         // Not kept while the timetable is still loading.
         val all = ask(JSONObject().put("name", name).put("limit", 200).apply { if (train) put("mode", 2) }) ?: return emptyList()
-        all.filter { it.name.equals(name, true) || it.he == name }
+        all.filter { it.name.equals(name, true) || it.he == name || it.en.equals(name, true) }
             // Saved in the other language than Kav's is now.
             .ifEmpty { hebrew(name, train).flatMap { he -> ask(JSONObject().put("name", he).put("limit", 200).apply { if (train) put("mode", 2) }).orEmpty().filter { it.he == he } } }
             .ifEmpty { if (train || all.mapTo(HashSet()) { it.he }.size == 1) all else emptyList() }.also { names["$train|$name"] = it }
     }
 
     /**
-     * The timetable's own Hebrew names of the stops with this English one. Kav's API gives a stop's name only in the language
-     * stops are shown in, so this reads both from Kav's timetable; nothing when a later Kav keeps it elsewhere.
+     * The timetable's own Hebrew names of the stops with this English one, for a Kav whose API doesn't give the English
+     * names: read from Kav's timetable; nothing when it's kept elsewhere.
      */
     private fun hebrew(name: String, train: Boolean): Set<String> = try {
         fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }

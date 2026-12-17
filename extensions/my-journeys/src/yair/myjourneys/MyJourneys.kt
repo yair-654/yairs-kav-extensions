@@ -46,13 +46,15 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     private val stops = Stops(kav)
     val old = OldTrips(app, kav, store, stops)
     val finder = Finder(kav, store, stops) { old.raw().orEmpty() }
-    val recorder = Recorder(store, stops::town) { kav.log(it) }
+    val recorder = Recorder(store, stops::town, Journal(app)) { kav.log(it) }
     private val where = Where(app, this)
     val song = Song(app, this)
-    /** The period last looked at, while Kav runs. */
+    /** The period last looked at, until the rider closes Kav (Visits). */
     var shown: Period? = null
-    /** Which closed rows the rider opened, while Kav runs. */
+    /** Which closed rows the rider opened, until they close Kav. */
     val opened = HashSet<String>()
+    /** Goes up each time the rider comes back after closing Kav: a page made before starts over. */
+    var visit = 0; private set
     var today: () -> LocalDate = { LocalDate.now(ISRAEL) }
 
     /** Off the main thread, one thing after the other. A failure is written in the log and never closes Kav. */
@@ -62,6 +64,9 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
         val safe = Runnable { try { run() } catch (e: Throwable) { kav.log("${e.javaClass.simpleName}: ${e.message} at ${e.stackTrace.firstOrNull { it.className.startsWith("yair.") }}") } }
         if (hand == null) safe.run() else try { hand.execute(safe) } catch (e: java.util.concurrent.RejectedExecutionException) { /* Switched off meanwhile. */ }
     }
+
+    /** The rider closed Kav, or was away from it long enough: the next look at My Journeys is a new one. Main thread. */
+    fun afresh() { visit++; shown = null; opened.clear(); watching.toList().forEach { it() } }
 
     fun ui(run: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) run() else main.post { run() } }
 
@@ -195,25 +200,87 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     /** The recap that has its place at the very top for now: the year's around New Year, a month's around its end. */
     fun featured(): Period? = featured(today())
 
-    fun start() {
-        kav.onTrip { e ->
-            val o = JSONObject(e)
-            val now = nowS()
-            io {
-                store.setFlag("follows", "yes")
-                recorder.event(o, now)
-                where.follow(recorder.going())
-            }
+    // The trip under way
+
+    /** Whether a trip is under way now, for the pages. */
+    @Volatile var going = false; private set
+    @Volatile private var heard = 0
+    /** When Kav's alarm for the trip is set to, in seconds; 0 for none. */
+    private var rings = 0L
+
+    private val trips = Kav.TripListener { e ->
+        val o = JSONObject(e)
+        val now = nowS()
+        heard++
+        io {
+            store.setFlag("follows", "yes")
+            recorder.event(o, now)
+            tend()
         }
+    }
+
+    /**
+     * After anything new about the trip under way. While one goes on: places are listened for, Kav's note of it is looked
+     * at now and then, and an alarm of Kav's, which makes no sound, looks once more after it should be over, in case Android
+     * closes Kav before. With none, all three stop.
+     */
+    private fun tend() {
+        val on = recorder.going()
+        where.follow(on)
+        val now = nowS()
+        if (on) {
+            val due = recorder.due() + AFTER_S
+            val next = if (due > now) due else now + AGAIN_S
+            if (rings <= now || next < rings - 120) ring(next)
+        } else if (rings != 0L || going) ring(0)
+        if (on != going) {
+            going = on
+            ui { main.removeCallbacks(pulse); if (going) main.postDelayed(pulse, PULSE_MS); watching.toList().forEach { it() } }
+        }
+    }
+    private fun ring(at: Long) { rings = at; try { kav.alarm(TRIP, at * 1000) } catch (e: Throwable) { kav.log("Alarm: ${e.message}") } }
+
+    private val pulse = object : Runnable {
+        override fun run() {
+            if (!going) return
+            if (!alive()) { going = false; return }
+            io { recorder.look(nowS()); tend() }
+            main.postDelayed(this, PULSE_MS)
+        }
+    }
+
+    /**
+     * The rider opened My Journeys: a trip that ended while Kav's screen was closed is saved now. Where Kav's note of the
+     * trip was never seen, Kav is asked: it tells a trip under way at once to whoever begins to listen.
+     */
+    fun came() {
+        io { recorder.look(nowS()); tend() }
+        if (!going) return
+        val before = heard
+        io { if (recorder.going() && !recorder.noted()) kav.onTrip(trips) }
+        main.postDelayed({ if (alive()) io { if (recorder.noted()) recorder.look(nowS(), sure = true) else if (heard == before) recorder.none(nowS()); tend() } }, 3_000)
+    }
+
+    /** Kav's alarm for the trip under way. Waits for it to be done: Android may put Kav to sleep right after. */
+    private fun rang() {
+        val done = java.util.concurrent.CountDownLatch(1)
+        io { try { rings = 0; recorder.look(nowS(), sure = true); tend() } finally { done.countDown() } }
+        runCatching { done.await(6, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+
+    fun start() {
+        kav.onTrip(trips)
         kav.screen("journeys") { c, _ -> Living(look(c)) { Overview(it, this) } }
         homeCard()
         kav.settingsScreen(settings)
-        kav.onAlarm { if (it == Reminder.ALARM) io { reminder.check() } }
+        kav.onAlarm { if (it == Reminder.ALARM) io { reminder.check() } else if (it == TRIP) rang() }
         kav.onSettings { homeCard(); io { reminder.plan() } }
         reminder.watch()
         io {
-            recorder.sweep(nowS())
-            where.follow(recorder.going())
+            recorder.look(nowS(), sure = true)
+            // One left from before, for a trip that is over.
+            if (!recorder.going()) ring(0)
+            tend()
             reminder.check()
             prepare(shown ?: Period.of(Period.Kind.MONTH, today()))
         }
@@ -235,22 +302,25 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     }
 
     /**
-     * My Journeys' own page in Settings › Extensions, where its switches are. Kav opens that page for its own links by
-     * noting which extension's is wanted; when a later Kav does it another way, its list of extensions opens.
+     * My Journeys' own page in Settings › Extensions, where its switches are. A Kav with Kav.allows opens it when asked. An
+     * older one opens its list, and that page only by noting, as for its own links, which extension's is wanted.
      */
     fun openExtensions(c: Context) {
-        try {
+        if (allows == null) try {
             val k = kav.kavClassLoader().loadClass("uk.noammm.kav.ui.ExtUi")
             k.getMethod("setWanted", String::class.java).invoke(k.getField("INSTANCE").get(null), "e:" + kav.id())
         } catch (e: Throwable) { kav.log("Its own page can't be opened: ${e.javaClass.simpleName}") }
-        try { kav.kavAction("settings.page.open", c.activity() ?: c, """{"page": "extensions"}""") } catch (e: Throwable) { kav.log("Extensions can't be opened: ${e.message}") }
+        try { kav.kavAction("settings.page.open", c.activity() ?: c, JSONObject().put("page", "extensions").put("extension", kav.id()).toString()) } catch (e: Throwable) { kav.log("Extensions can't be opened: ${e.message}") }
     }
 
+    /** Kav.allows, in the Kavs that have it (after 5.5). By its name, so My Journeys can be built and run without it. */
+    private val allows: java.lang.reflect.Method? = runCatching { Kav::class.java.getMethod("allows", String::class.java) }.getOrNull()
+
     /**
-     * Whether "Follow your trips" is on. Kav's API has no way to ask, so this reads Kav's own record, and only reads it.
-     * When a later Kav keeps it elsewhere: whether a trip was ever told; null, not known, before the first.
+     * Whether "Follow your trips" is on. An older Kav has no way to ask, so there this reads Kav's own record, and only
+     * reads it. When that can't be read: whether a trip was ever told; null, not known, before the first.
      */
-    fun followOn(): Boolean? = try {
+    fun followOn(): Boolean? = runCatching { allows?.invoke(kav, "trips.follow") as Boolean? }.getOrNull() ?: try {
         val k = kav.kavClassLoader().loadClass("uk.noammm.kav.ext.TripAccess")
         k.getMethod("allows", String::class.java, String::class.java).invoke(k.getField("INSTANCE").get(null), kav.id(), "trips.follow") as Boolean
     } catch (e: Throwable) { if (store.flag("follows") == "yes") true else null }
@@ -265,6 +335,14 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     } catch (e: Throwable) { true }
 
     fun setting(key: String, or: Boolean) = runCatching { JSONObject(kav.settings()).optBoolean(key, or) }.getOrDefault(or)
+
+    private companion object {
+        const val TRIP = "trip"
+        const val PULSE_MS = 15_000L
+        /** This long after a trip should be there, it's looked at; and this often after that while it still goes on. */
+        const val AFTER_S = 5 * 60L
+        const val AGAIN_S = 15 * 60L
+    }
 }
 
 /** Which recap has its place at the very top on a day, if any. */
@@ -325,21 +403,24 @@ internal class Reminder(private val app: Context, private val core: Core) {
             .setContentText(words).setAutoCancel(true).apply { open?.let(::setContentIntent) }.build())
     }
 
+    private val visits = Visits { core.afresh() }
+
     /** A tap on the notification opens Kav with the period on its intent; the recap opens once Kav's screen is there. */
     fun watch() {
         val a = app as? Application ?: return
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(x: Activity) {
                 if (!core.alive()) { a.unregisterActivityLifecycleCallbacks(this); return }
+                visits.up(x)
                 core.front(true)
                 take(x)
             }
             override fun onActivityCreated(x: Activity, b: Bundle?) {}
-            override fun onActivityStarted(x: Activity) {}
-            override fun onActivityPaused(x: Activity) { core.front(false) }
-            override fun onActivityStopped(x: Activity) {}
+            override fun onActivityStarted(x: Activity) { visits.up(x) }
+            override fun onActivityPaused(x: Activity) { visits.seen(x); core.front(false) }
+            override fun onActivityStopped(x: Activity) { visits.down(x) }
             override fun onActivitySaveInstanceState(x: Activity, b: Bundle) {}
-            override fun onActivityDestroyed(x: Activity) {}
+            override fun onActivityDestroyed(x: Activity) { visits.gone(x) }
         })
     }
 
@@ -357,4 +438,28 @@ internal class Reminder(private val app: Context, private val core: Core) {
         private const val NOTE = 47_730
         const val EXTRA = "yair.myjourneys.RECAP"
     }
+}
+
+/**
+ * Tells one visit to Kav from the next: told when the rider closed Kav (swiped it away) or comes back after a quarter of an
+ * hour or more. Turning the phone, dark mode, or Android taking Kav's screen down for room meanwhile aren't closing it.
+ */
+internal class Visits(private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }, private val over: () -> Unit) {
+    private val known = LinkedHashSet<Activity>()
+    private val up = HashSet<Activity>()
+    private var left = 0L
+
+    fun seen(a: Activity) { known.add(a) }
+    fun up(a: Activity) {
+        known.add(a)
+        if (up.isEmpty() && left > 0 && clock() - left >= AWAY_MS) { left = 0; over() }
+        up.add(a); left = 0
+    }
+    fun down(a: Activity) { known.add(a); up.remove(a); if (up.isEmpty() && !a.isChangingConfigurations) left = clock() }
+    fun gone(a: Activity) {
+        known.remove(a); up.remove(a)
+        if (known.isEmpty() && a.isFinishing && !a.isChangingConfigurations) { left = 0; over() }
+    }
+
+    companion object { const val AWAY_MS = 15 * 60_000L }
 }

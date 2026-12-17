@@ -1,7 +1,6 @@
 package il.yair.weather
 
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -16,11 +15,15 @@ import il.yair.weather.IMS.Kind
 import il.yair.weather.WeatherExtension.KindConfig
 
 /**
- * The extension's own settings view, under the settings Kav draws (units, rain threshold, map icons): the twelve
- * conditions in one Kav card, each row with a ≡ handle to drag it up or down and a switch, and a note that IMS decides
- * them. The list is built once; a switch or a drag changes only that row, and saving happens off the main thread, so
- * nothing jumps or stutters.
- * TalkBack users move a condition with the handle's "Move up" / "Move down" actions instead of dragging.
+ * The extension's own settings view, under the settings Kav draws (units, rain threshold, map icons), laid out as Kav
+ * lays out its own: cards of rows with a hairline between them, each section under Kav's header.
+ *  - "To make everything work", only while the map icons are on and Kav's "Follow your trips" switch on this page, which
+ *    they need in navigation, is off. Kav doesn't tell an extension when the rider taps its switches, so this looks again
+ *    every second while the page shows.
+ *  - The twelve conditions, each with a ≡ handle to drag it up or down and a switch. The list is built once; a switch or
+ *    a drag changes only that row, and saving happens off the main thread, so nothing jumps or stutters. TalkBack users
+ *    move a condition with the handle's "Move up" / "Move down" actions instead of dragging.
+ *  - "How it works", at the bottom.
  */
 class SettingsScreen(private val ext: WeatherExtension, private val c: Context) {
 
@@ -33,38 +36,61 @@ class SettingsScreen(private val ext: WeatherExtension, private val c: Context) 
         private val ACTION_DOWN = View.generateViewId()
     }
 
+    private val needs = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+    private var needsShown: Boolean? = null
+
     fun view(): View {
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         ext.direct(box)
-        box.addView(ui.header(c, t("What to warn about first", "על מה להזהיר קודם")))
-        box.addView(TextView(c).apply {
-            text = t("Search results name the first of these expected on your trip. Drag to reorder.",
-                "בתוצאות החיפוש יוזכר הראשון מאלה שצפוי בנסיעה. גררו כדי לשנות את הסדר.")
-            setTextColor(ui.color("textSecondary")); textSize = ui.textSize("subhead")
-            setPadding(0, 0, 0, ext.pxOf(ui.dp("gap3")))
+        val wide = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        fun section(v: View) = box.addView(v, LinearLayout.LayoutParams(wide).apply { topMargin = ext.pxOf(ui.dp("gap5")) })
+        box.addView(needs, wide)
+        fillNeeds()
+        val tick = object : Runnable {
+            override fun run() {
+                if (!box.isAttachedToWindow) return
+                fillNeeds()
+                box.postDelayed(this, 1000)
+            }
+        }
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { fillNeeds(); box.removeCallbacks(tick); box.postDelayed(tick, 1000) }
+            override fun onViewDetachedFromWindow(v: View) { box.removeCallbacks(tick) }
         })
 
-        list = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
+        box.addView(ui.header(c, t("What to warn about first", "על מה להזהיר קודם")), wide)
+        list = ext.rowsCard(c, emptyList()).apply {
             showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
-            dividerDrawable = GradientDrawable().apply { setColor(ui.color("separator")); setSize(0, 1) }
-            dividerPadding = ext.pxOf(12f)
+            dividerDrawable = GradientDrawable().apply { setColor(ui.color("separator")); setSize(0, ext.pxOf(0.5f).coerceAtLeast(1)) }
+            dividerPadding = ext.pxOf(ui.dp("gap4"))
         }
         fillList()
-        box.addView(ui.card(c, list), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(TextView(c).apply {
-            text = t("Each condition is shown only when IMS forecasts it.", "כל תנאי מוצג רק כשהשירות המטאורולוגי חוזה אותו.")
-            setTextColor(ui.color("textTertiary")); textSize = ui.textSize("caption")
-            setPadding(0, ext.pxOf(ui.dp("gap2")), 0, 0)
-        })
-
+        box.addView(list, wide)
         box.addView(ui.button(c, t("Reset to default order", "איפוס לסדר ברירת המחדל"), false) {
             ext.saveKinds(KindConfig(IMS.DEFAULT_ORDER, ext.kinds.enabled))
             fillList()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = ext.pxOf(ui.dp("gap3"))
-        })
+        }, LinearLayout.LayoutParams(wide).apply { topMargin = ext.pxOf(ui.dp("gap3")) })
+
+        section(ui.header(c, t("How it works", "איך זה עובד")))
+        box.addView(ext.rowsCard(c, listOf(
+            ui.row(c, "list", t("What to warn about first", "על מה להזהיר קודם"),
+                t("Search results name the first of these expected on your trip. Drag to reorder.",
+                    "בתוצאות החיפוש יוזכר הראשון מאלה שצפוי בנסיעה. גררו כדי לשנות את הסדר."), null),
+            ui.row(c, "info", t("IMS decides", "השירות המטאורולוגי קובע"),
+                t("A condition shows only when IMS forecasts it.", "כל תנאי מוצג רק כשהשירות המטאורולוגי חוזה אותו."), null))), wide)
         return box
+    }
+
+    private fun fillNeeds() {
+        val needed = ext.units.mapIcons && !ext.followOn()
+        if (needsShown == needed) return
+        needsShown = needed
+        needs.removeAllViews()
+        needs.setPadding(0, 0, 0, if (needed) ext.pxOf(ui.dp("gap5")) else 0)
+        if (!needed) return
+        needs.addView(ui.header(c, t("To make everything work", "כדי שהכול יעבוד")))
+        needs.addView(ext.rowsCard(c, listOf(ui.row(c, "map", t("Follow your trips", "מעקב אחרי הנסיעות שלכם"),
+            t("Needed to show the weather on the map during your trip.", "נדרש כדי להציג את מזג האוויר במפה בזמן הנסיעה."), null))))
     }
 
     private fun fillList() {
@@ -86,13 +112,13 @@ class SettingsScreen(private val ext: WeatherExtension, private val c: Context) 
             gravity = Gravity.CENTER
             setTextColor(ui.color("textTertiary"))
             textSize = ui.textSize("title")
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = ext.newKav.font(c, 600)
             isFocusable = true
             contentDescription = t("Reorder ${label(id)}", "שינוי המיקום של ${label(id)}")
         }
         handle.setOnTouchListener(Drag(row))
         handle.accessibilityDelegate = MoveActions(row, id)
-        row.addView(handle, LinearLayout.LayoutParams(ext.pxOf(40f), ViewGroup.LayoutParams.MATCH_PARENT))
+        row.addView(handle, LinearLayout.LayoutParams(ext.pxOf(44f), ViewGroup.LayoutParams.MATCH_PARENT))
         row.addView(ui.switchRow(c, label(id), null, ext.kinds.isEnabled(id)) { now -> toggle(id, now) },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
@@ -152,7 +178,8 @@ class SettingsScreen(private val ext: WeatherExtension, private val c: Context) 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    startY = e.rawY
+                    startY = e.rawY - row.translationY
+                    row.animate().cancel()
                     list.requestDisallowInterceptTouchEvent(true)
                     row.background = GradientDrawable().apply {
                         cornerRadius = ui.dp("rTile") * c.resources.displayMetrics.density

@@ -262,7 +262,7 @@ object Panel {
         },
             if (big) 22f else body, soft))
         add(text(stopName, if (big) 34f else title, ink, bold = true))
-        if (r.line.isNotBlank()) extra(text(core.t("Line ${r.line}", "קו ${r.line}"), if (big) 20f else body, soft))
+        core.ringer.lineLabel(r)?.let { extra(text(it, if (big) 20f else body, soft)) }
         View(c).also { it.tag = EXTRA; col.addView(it, LinearLayout.LayoutParams(1, ((if (big) 24 else 10) * d).toInt())) }
 
         val label = core.ringer.button(r)

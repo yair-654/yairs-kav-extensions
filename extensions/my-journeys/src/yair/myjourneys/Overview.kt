@@ -26,7 +26,9 @@ internal class Overview(private val look: Look, private val core: Core, private 
     private var period = core.shown ?: Period.of(Period.Kind.MONTH, core.today())
     private var drawn = 0
     private val refresh: () -> Unit = { core.ui { if (isAttachedToWindow) load() } }
-    private val working: () -> Unit = { if (isAttachedToWindow) { bar?.show(core.work); finding?.show(); if ((core.work != null) != (bar != null)) load() } }
+    private val working: () -> Unit = { if (isAttachedToWindow) { if (visit != core.visit) afresh() else { bar?.show(core.work); finding?.show(); if ((core.work != null) != (bar != null) || core.going != going) load() } } }
+    private var visit = core.visit
+    private var going = false
     private var bar: WorkBar? = null
     private var finding: Finding? = null
     private var followed: Boolean? = null
@@ -50,7 +52,8 @@ internal class Overview(private val look: Look, private val core: Core, private 
         super.onAttachedToWindow()
         core.store.onChange(refresh)
         core.watch(working)
-        core.io { core.recorder.sweep(nowS()) }
+        if (visit != core.visit) afresh()
+        core.came()
         core.entered()
         core.sync()
         postDelayed(recheck, 1_000)
@@ -87,6 +90,9 @@ internal class Overview(private val look: Look, private val core: Core, private 
         core.io { if (p == period) { core.prepare(p.before()); if (!p.after().let { it.start > core.today() }) core.prepare(p.after()) } }
     }
 
+    /** As when it's first opened: this month, every row closed, from the top. */
+    private fun afresh() { visit = core.visit; period = core.shown ?: Period.of(Period.Kind.MONTH, core.today()); scroll.scrollTo(0, 0); load() }
+
     private fun show(p: Period) { period = p; core.shown = p; load() }
 
     private fun add(v: View, gap: Float = 16f) = col.addView(v, LinearLayout.LayoutParams(FILL, WRAP).apply { topMargin = look.px(if (col.childCount == 0) 0f else gap) })
@@ -96,6 +102,7 @@ internal class Overview(private val look: Look, private val core: Core, private 
         bar = core.work?.let { WorkBar(look).apply { show(it) } }
         val s = ready.s
         val off = followed == false
+        going = core.going
         if (ready.all.isEmpty() && core.work == null) { first(off); return }
         if (off) add(follow())
         bar?.let { add(it) }
@@ -108,6 +115,7 @@ internal class Overview(private val look: Look, private val core: Core, private 
 
         if (s.empty) {
             story(ready)?.let { add(it) }
+            underWay()?.let { add(it) }
             add(look.card(look.column(look.label(t.t("No trips here", "אין כאן נסיעות"), 17f, 600), look.gap(4f),
                 look.label(t.t("Nothing was kept for this time. Try another one with the arrows.", "לא נשמר כלום לזמן הזה. נסו זמן אחר עם החצים."), 14f, 400, look.second))))
             end(); return
@@ -117,6 +125,7 @@ internal class Overview(private val look: Look, private val core: Core, private 
         story(ready)?.let { add(it, 12f) }
         finding = if (core.store.useTickets && s.trips.any { it.source == Source.TICKETS }) Finding(look, core).also { add(it, 12f) } else null
 
+        underWay()?.let { add(it, 20f) }
         val list = s.trips.sortedByDescending { it.dep }
         val box = look.column()
         latest(box)
@@ -129,12 +138,25 @@ internal class Overview(private val look: Look, private val core: Core, private 
         end()
     }
 
-    /** The first five trips, as five stops to ride through. Gone for good after the fifth. */
+    /**
+     * The first five trips, as five stops to ride through. Gone for good after the fifth one Started; old trips the rider
+     * added only hide it, and it's back when they're taken out.
+     */
     private fun story(ready: Ready): View? {
-        val n = ready.all.size
-        if (core.store.flag("begun") == "yes") return null
-        if (n >= FirstStops.OF) { core.io { core.store.setFlag("begun", "yes") }; return null }
-        return FirstStops.card(look, n)
+        if (core.store.flag("rode") == "yes") return null
+        if (ready.all.count { it.source == Source.FOLLOWED } >= FirstStops.OF) { core.io { core.store.setFlag("rode", "yes") }; return null }
+        return if (ready.all.size >= FirstStops.OF) null else FirstStops.card(look, ready.all.size)
+    }
+
+    /** A small line while a trip goes on: it isn't in the list yet. Only on a time it will be in. */
+    private fun underWay(): View? = if (!going || period.kind != Period.Kind.ALL && core.today() !in period) null else look.row().apply {
+        gravity = Gravity.TOP
+        setPadding(look.px(6f), 0, look.px(6f), 0)
+        addView(View(look.c).apply { background = look.shape(look.ink, 4f) }, LinearLayout.LayoutParams(look.px(8f), look.px(8f)).apply { topMargin = look.px(6f) })
+        val lead = t.t("A trip is under way.", "יש נסיעה פעילה.")
+        val words = android.text.SpannableString(lead + " " + t.t("It's added here when it ends, or when you tap End trip.", "היא תתווסף לכאן כשתסתיים, או כשתקישו על סיום נסיעה."))
+        words.setSpan(android.text.style.ForegroundColorSpan(look.text), 0, lead.length, 0)
+        addView(look.label("", 14f, 400, look.second).apply { text = words }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = look.px(10f) })
     }
 
     /** The heading of the latest trips, closed until a tap, like the rows under it. */
@@ -175,7 +197,8 @@ internal class Overview(private val look: Look, private val core: Core, private 
             add(follow(), 12f)
             return
         }
-        add(FirstSteps(look, core))
+        underWay()?.let { add(it, 8f) }
+        add(FirstSteps(look, core), if (going) 20f else 16f)
         add(look.button(t.t("Add old trips (rough estimate)", "הוספת נסיעות ישנות (הערכה גסה)"), primary = false, icon = Icon.HISTORY) { OldPage(look, core).open() }, 16f)
         col.addView(look.gap(24f))
     }
@@ -315,7 +338,7 @@ internal class Overview(private val look: Look, private val core: Core, private 
     private fun LinearLayout.add(v: View, gap: Float) = addView(v, LinearLayout.LayoutParams(FILL, WRAP).apply { topMargin = look.px(gap) })
     private fun small(box: LinearLayout, s: String, end: View? = null) = box.add(look.row(look.label(s, 15f, 700), look.space()).apply { end?.let { addView(it) } }, if (box.childCount == 0) 4f else 24f).also { box.addView(look.gap(8f)) }
 
-    /** A closed row of its own. What's under it is made the first time it's opened, and it stays open while Kav runs. */
+    /** A closed row of its own. What's under it is made the first time it's opened, and it stays open until Kav is closed. */
     private fun part(id: String, icon: Int, title: String, point: String, fill: LinearLayout.() -> Unit) {
         val arrow = Icon(look.c, Icon.DOWN, look.second)
         val inside = look.column().apply { setPadding(look.px(18f), 0, look.px(18f), look.px(18f)); visibility = View.GONE }

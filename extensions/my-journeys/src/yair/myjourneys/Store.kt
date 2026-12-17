@@ -13,6 +13,7 @@ import java.io.File
  *  - tickets.json: the rides copied from Kav's ride history, while the rider lets it
  *  - old.jsonl: past searches and a Timeline file's trips, which the rider added
  *  - state.json: the trip under way, trips the rider deleted, and small things remembered
+ *  - way.json: the route of the trip under way, while there is one
  *
  * Read once and kept in memory. Safe from any thread.
  */
@@ -22,6 +23,7 @@ internal class Store(app: Context, private val log: (String) -> Unit) {
     private val ticketsFile = File(dir, "tickets.json")
     private val oldFile = File(dir, "old.jsonl")
     private val stateFile = File(dir, "state.json")
+    private val wayFile = File(dir, "way.json")
 
     private var loaded = false
     private var followed = ArrayList<Trip>()
@@ -117,6 +119,7 @@ internal class Store(app: Context, private val log: (String) -> Unit) {
 
     @Synchronized fun delete(t: Trip) {
         load()
+        if (last()?.let { id(it) } == t.id) { state.getJSONObject("last").put("deleted", true); saveState() }
         when (t.source) {
             Source.FOLLOWED -> { followed.removeAll { it.id == t.id }; saveLines(followedFile, followed) }
             Source.SEARCH, Source.TIMELINE -> { old.removeAll { it.id == t.id }; saveLines(oldFile, old) }
@@ -200,6 +203,29 @@ internal class Store(app: Context, private val log: (String) -> Unit) {
     @Synchronized fun underWay(): JSONObject? { load(); return state.optJSONObject("now") }
     @Synchronized fun setUnderWay(o: JSONObject?) { load(); if (o == null) state.remove("now") else state.put("now", o); saveState() }
 
+    /** The trip under way is over. untold: the same, kept in case it goes on after all; null when its end is known. */
+    @Synchronized fun ended(untold: JSONObject?) {
+        load()
+        state.remove("now")
+        if (untold == null) state.remove("last") else state.put("last", untold)
+        saveState()
+        wayFile.delete()
+    }
+    @Synchronized fun last(): JSONObject? { load(); return state.optJSONObject("last") }
+    @Synchronized fun setLast(o: JSONObject?) { load(); if (o == null && !state.has("last")) return; if (o == null) state.remove("last") else state.put("last", o); saveState() }
+    private fun id(o: JSONObject) = "trip:${o.optLong("began")}"
+
+    /** A trip that was saved as over goes on: it's under way again, and saved anew when it ends. */
+    @Synchronized fun reopen(o: JSONObject) {
+        load()
+        state.remove("last"); state.put("now", o); saveState()
+        if (followed.removeAll { it.id == id(o) }) { saveLines(followedFile, followed); changed() }
+    }
+
+    /** The route of the trip under way, as Kav told it. */
+    @Synchronized fun setWay(o: JSONObject) = write(wayFile, o.toString())
+    @Synchronized fun way(): JSONObject? = runCatching { JSONObject(wayFile.readText()) }.getOrNull()
+
     @Synchronized fun flag(key: String): String { load(); return state.optString(key) }
     @Synchronized fun setFlag(key: String, v: String) { load(); if (state.optString(key) == v) return; state.put(key, v); saveState() }
 
@@ -234,7 +260,7 @@ internal class Store(app: Context, private val log: (String) -> Unit) {
         followed.clear(); tickets.clear(); old.clear(); ticketTrips = emptyList()
         val keep = state.optJSONObject("now")
         val was = state
-        state = JSONObject().put("tickets", false).apply { keep?.let { put("now", it) }; for (k in listOf("v", "since", "sound", "song", "seen", "follows", "told", "shut", "towns")) if (was.has(k)) put(k, was.get(k)) }
+        state = JSONObject().put("tickets", false).apply { keep?.let { put("now", it) }; was.optJSONObject("last")?.let { put("last", it.put("deleted", true)) }; for (k in listOf("v", "since", "sound", "song", "seen", "follows", "told", "shut", "towns")) if (was.has(k)) put(k, was.get(k)) }
         listOf(followedFile, ticketsFile, oldFile).forEach { it.delete() }
         saveState()
         changed()

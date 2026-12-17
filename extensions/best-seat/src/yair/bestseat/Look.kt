@@ -19,9 +19,10 @@ import kotlin.math.sin
 internal object Look {
     /**
      * The line in a navigation card, as Kav draws the crowd row above it: a small sun in Kav's secondary text colour, then
-     * the words in its subhead size and that colour. Read out whole by screen readers.
+     * the words in its subhead size and that colour. Read out whole by screen readers. lines: the most it may take; it
+     * takes only as many as the words need.
      */
-    fun line(c: Context, ui: KavUi, words: String): View {
+    fun line(c: Context, ui: KavUi, words: String, lines: Int = 2): View {
         val density = c.resources.displayMetrics.density
         val icon = (16 * density).toInt()
         val ink = ui.color("textSecondary")
@@ -38,7 +39,7 @@ internal object Look {
                 text = words
                 setTextColor(ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, ui.textSize("subhead"))
-                maxLines = 2
+                maxLines = lines
                 ellipsize = TextUtils.TruncateAt.END
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))

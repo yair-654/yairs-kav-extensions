@@ -5,6 +5,7 @@ import android.os.Looper
 import kav.kavapp.api.Kav
 import kav.kavapp.api.KavExtension
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Best Seat: which side of the bus or train to sit on, for shade or for sun, worked out from the ride's road and where
@@ -15,15 +16,22 @@ import org.json.JSONObject
 class BestSeat : KavExtension {
     private companion object {
         val PARTS = listOf("nav.wait.details", "nav.ride.details")
-        /** How often, and how many times, to look for the underground stations until Kav's timetable has loaded. */
+        /** How often, and how many times, to look for the underground stations until Kav's timetable has loaded. After
+         *  that, again each time a light rail ride is shown while they're still missing. */
         const val LOOK_EVERY_MS = 10_000L
         const val LOOKS = 60
+        /** A line that switches sides ends with the side to move to: it may take more lines, so that's never cut off. */
+        const val SWITCH_LINES = 4
     }
 
     override fun start(kav: Kav) {
         val prefs = Prefs(kav)
         val underground = Underground(kav)
-        val rides = Rides(kav, prefs, underground)
+        val background = Handler(android.os.HandlerThread("best-seat-start").apply { start() }.looper)
+        lateinit var look: Runnable
+        val looking = AtomicBoolean(false)
+        fun lookForTunnels() { if (!underground.ready && looking.compareAndSet(false, true)) background.post(look) }
+        val rides = Rides(kav, prefs, underground) { lookForTunnels() }
         val main = Handler(Looper.getMainLooper())
 
         // One card for each part, so the log can say which card asked: the Wait for card's bus option, or the Ride card.
@@ -36,7 +44,7 @@ class BestSeat : KavExtension {
                     else "Ride card, leg ${a.optInt("index")}"
                 val worked = rides.answer(leg, where) ?: return@Card null
                 val words = Texts(kav.locale() == "he").line(worked.answer, worked.want, worked.mode) ?: return@Card null
-                Look.line(c, kav.ui(), words)
+                if (worked.answer is Answer.Split) Look.line(c, kav.ui(), words, SWITCH_LINES) else Look.line(c, kav.ui(), words)
             } catch (e: Exception) {
                 kav.log("Line: ${e.javaClass.simpleName}: ${e.message}")
                 null
@@ -49,26 +57,25 @@ class BestSeat : KavExtension {
             rides.forget()
             main.post { try { register() } catch (e: Exception) { kav.log("Redraw: ${e.message}") } }
         }
+        // The underground stations are found in Kav's timetable once it has loaded, then every line is made again.
+        var looks = 0
+        look = Runnable {
+            val done = try { underground.load() } catch (e: Exception) { kav.log("Underground: ${e.message}"); false }
+            if (done) redraw()
+            else if (++looks < LOOKS) { background.postDelayed(look, LOOK_EVERY_MS); return@Runnable }
+            else kav.log("Underground: Kav's timetable didn't load yet; looking again when a light rail ride is shown")
+            looks = 0
+            looking.set(false)
+        }
+
         register()
 
-        val follow = Follow(kav, kav.context())
+        val follow = Follow(kav, kav.context(), cards.getValue("nav.ride.details"))
         kav.settingsScreen(Kav.Screen { c, _ -> SettingsView(c, kav, prefs, follow).view() })
 
         prefs.onChange { redraw() }
         Notices(kav.context(), kav, prefs, rides, follow).install()
-
-        // The underground stations are found in Kav's timetable once it has loaded, then every line is made again.
-        var looks = 0
-        lateinit var look: Runnable
-        val background = Handler(android.os.HandlerThread("best-seat-start").apply { start() }.looper)
-        look = Runnable {
-            val done = try { underground.load() } catch (e: Exception) { kav.log("Underground: ${e.message}"); false }
-            if (done) redraw()
-            else if (++looks < LOOKS) background.postDelayed(look, LOOK_EVERY_MS)
-            else kav.log("Underground: Kav's timetable didn't load")
-            if (done || looks >= LOOKS) background.looper.quitSafely()
-        }
-        background.post(look)
+        lookForTunnels()
 
         kav.log("Best Seat started, API ${kav.apiVersion()}")
     }

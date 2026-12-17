@@ -116,23 +116,52 @@ internal class SettingsView(private val c: Context, private val kav: Kav, privat
 }
 
 /**
- * Whether the rider turned on Kav's "Follow your trips" switch on Best Seat's page. The API has no way to ask, so, as
- * the Soldiers extension does, this reads Kav's own record through its class loader (`TripAccess.allows`): only read,
- * nothing hooked or changed. When a later Kav renames it, it falls back on whether a trip event ever came (Kav sends
- * them only with the switch on), so the page never asks for something that may already be on.
+ * Whether the rider turned on Kav's "Follow your trips" switch on Best Seat's page: Kav tells it itself (`Kav.allows`).
+ * A Kav from before it could has no such method; there this reads Kav's own record through its class loader
+ * (`TripAccess.allows`), as the Soldiers extension does: only read, nothing hooked or changed. When neither works, it
+ * falls back on whether a trip event ever came (Kav sends them only with the switch on), so the page never asks for
+ * something that may already be on.
  */
-internal class Follow(private val kav: Kav, context: Context) {
+internal class Follow(private val kav: Kav, context: Context, private val card: Kav.Card) {
     private val seen = File(File(context.noBackupFilesDir, "best-seat-extension").apply { mkdirs() }, "follow-seen")
 
     val on: Boolean get() = allowed ?: seen.isFile
 
+    /** null when Kav can't be asked. */
     private val allowed: Boolean?
+        get() = try {
+            // Looked up while Kav runs, so this builds and runs with a Kav from before it too.
+            Kav::class.java.getMethod("allows", String::class.java).invoke(kav, "trips.follow") as Boolean
+        } catch (e: Throwable) {
+            record
+        }
+
+    private val record: Boolean?
         get() = try {
             val cls = kav.kavClassLoader().loadClass("uk.noammm.kav.ext.TripAccess")
             val owner = cls.getField("INSTANCE").get(null)
             cls.getMethod("allows", String::class.java, String::class.java).invoke(owner, kav.id(), "trips.follow") as Boolean
         } catch (e: Throwable) {
             null
+        }
+
+    /** The rider turned "Follow your trips" off: Kav then tells nothing more, not even the trip's end. */
+    val refused: Boolean get() = allowed == false
+
+    /**
+     * This copy of the extension was switched off, removed or replaced by an update while Kav runs: Kav stops calling it,
+     * but not what it started itself. By Kav's own record: whether the Ride card's line there is still this copy's. false
+     * when a later Kav can't be asked.
+     */
+    val replaced: Boolean get() = !loaded
+
+    private val loaded: Boolean
+        get() = try {
+            val cls = kav.kavClassLoader().loadClass("uk.noammm.kav.ext.Native")
+            val pieces = cls.getMethod("partsOf", String::class.java).invoke(cls.getField("INSTANCE").get(null), "nav.ride.details") as List<*>
+            pieces.any { it != null && it.javaClass.getMethod("getCard").invoke(it) === card }
+        } catch (e: Throwable) {
+            true
         }
 
     /** A trip event came: the switch is on. */

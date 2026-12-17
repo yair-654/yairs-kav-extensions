@@ -58,7 +58,7 @@ Apply a theme in Kav under **Settings → Look**. Only one theme is on at a time
 - ["Voyage"](https://freemusicarchive.org/music/atch/single/voyage-1) by Atch, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened: the song in My Journeys' recaps.
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors and [Protomaps](https://protomaps.com): the map Kav keeps on your phone, which My Journeys draws your rides on.
 - [Natural Earth](https://www.naturalearthdata.com): the outlines of the sea and lakes in My Journeys' recaps, and on its map when Kav's own map isn't saved on your phone.
-- Israel's Ministry of Transport: its public timetable, for how each town's name is written in My Journeys.
+- Israel's Ministry of Transport: its public timetable, for how each town's name is written in My Journeys and Weather.
 ## Issues and feedback
  
 Found a bug or have a suggestion? Please open an issue:
@@ -83,6 +83,8 @@ IMS blocks some VPN servers; when Weather can't reach IMS, it says so and tries 
 as your connection changes. If you use an ad blocker or content filter that checks secure
 traffic (such as AdGuard's HTTPS filtering, NetFree, Rimon or Etrog), Weather also trusts the
 certificates you installed on your phone yourself, only for its own connections to ims.gov.il.
+Weather also includes the public security certificate IMS's website uses, because phones with
+Android 13 or older may not know it; it too is only used for connections to ims.gov.il.
  
 Almost Shabbat's times are calculated for the locality nearest your destination and are
 approximate: customs differ between communities, and arrival times depend on live data

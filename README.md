@@ -9,7 +9,7 @@
 תוספים וערכות נושא ל-[Kav](https://kavapp.link), אפליקציית התחבורה הציבורית לישראל.
 נכתבו ומפורסמים באופן עצמאי.
 
-[![Add to Kav](https://kavapp.link/img/add-to-kav.svg)](https://kavapp.link/add-source?github=yair-654/yairs-kav-extensions)
+<p align="right"><a href="https://kavapp.link/add-source?github=yair-654/yairs-kav-extensions"><img src="https://kavapp.link/img/add-to-kav-he.svg" alt="הוספה ל-Kav"></a></p>
 
 ## הוספה ל-Kav
 

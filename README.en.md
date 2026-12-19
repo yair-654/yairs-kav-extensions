@@ -1,6 +1,4 @@
-<p align="center">
-  <sub><b>English</b> &nbsp;·&nbsp; <a href="README.md">עברית</a></sub>
-</p>
+<p align="right"><a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/buttons/lang-he-dark.png"><img alt="עברית" src=".github/buttons/lang-he-light.png" height="36"></picture></a></p>
 
 # Yair's Kav Extensions
  

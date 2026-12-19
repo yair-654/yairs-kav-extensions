@@ -1,6 +1,4 @@
-<p align="center" dir="rtl">
-  <sub><b>עברית</b> &nbsp;·&nbsp; <a href="README.en.md">English</a></sub>
-</p>
+<p align="left"><a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/buttons/lang-en-dark.png"><img alt="English" src=".github/buttons/lang-en-light.png" height="36"></picture></a></p>
 
 <div dir="rtl">
 

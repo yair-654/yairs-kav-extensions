@@ -47,8 +47,16 @@ val OLD_CHANNELS = listOf("ext.wakemeup.buzz", "ext.wakemeup.still", "ext.gettin
 const val ALARM_RIDE = "ride"
 const val ALARM_WAIT = "wait"
 const val ALARM_TEST = "test"
+/** Wakes Kav when the ride's GPS should start, as Kav itself does: 8 minutes before the ride gets there. */
+const val ALARM_GPS = "gps"
+const val GPS_BEFORE_S = 8 * 60L
+/** Moved later by more than this after GPS started: GPS goes off again until its new time. */
+const val GPS_LATER_S = 2 * 60L
 // The bus you wait for: Kav's live departures at your stop are read this often.
 const val DEPARTURES_EVERY_MS = 20_000L
+/** While your line is still far (as Kav waits: more than 3 minutes, here past the alarm's time), once a minute. */
+const val DEPARTURES_FAR_MS = 60_000L
+const val DEPARTURES_NEAR_S = 3 * 60L
 const val PREVIEW_MS = 5_000L
 const val HOLD_MS = 2_000L
 const val FLASH_MS = 450L

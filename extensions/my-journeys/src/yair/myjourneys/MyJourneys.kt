@@ -46,7 +46,7 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     private val stops = Stops(kav)
     val old = OldTrips(app, kav, store, stops)
     val finder = Finder(kav, store, stops) { old.raw().orEmpty() }
-    val recorder = Recorder(store, stops::town, Journal(app)) { kav.log(it) }
+    val recorder = Recorder(store, stops::town, Journal(app), { Saved.read(app, texts().he) }) { kav.log(it) }
     private val where = Where(app, this)
     val song = Song(app, this)
     /** The period last looked at, until the rider closes Kav (Visits). */
@@ -55,7 +55,7 @@ internal class Core(val kav: Kav, private val worker: ExecutorService? = hand("m
     val opened = HashSet<String>()
     /** Goes up each time the rider comes back after closing Kav: a page made before starts over. */
     var visit = 0; private set
-    var today: () -> LocalDate = { LocalDate.now(ISRAEL) }
+    var today: () -> LocalDate = { dayOf(nowS()) }
 
     /** Off the main thread, one thing after the other. A failure is written in the log and never closes Kav. */
     fun io(run: () -> Unit) = on(worker, run)

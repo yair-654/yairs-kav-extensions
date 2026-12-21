@@ -127,7 +127,7 @@ internal class PickPage(look: Look, private val core: Core, private val list: Li
             val row = look.row().apply {
                 setPadding(px(16f), px(11f), px(16f), px(11f))
                 addView(look.column(look.label(t.place(x.to), 16f, 600, lines = 1), look.gap(2f),
-                    look.label(t.fullDay(x.day) + (if (x.from.name.isBlank() && x.from.town == 0) "" else " · " + t.t("from ", "מ") + t.iso(t.place(x.from))), 14f, 400, look.second, 1)), LinearLayout.LayoutParams(0, WRAP, 1f))
+                    look.label(t.tripDate(x) + (if (x.from.name.isBlank() && x.from.town == 0) "" else " · " + t.t("from ", "מ") + t.iso(t.place(x.from))), 14f, 400, look.second, 1)), LinearLayout.LayoutParams(0, WRAP, 1f))
                 addView(tick, LinearLayout.LayoutParams(px(26f), px(26f)).apply { marginStart = px(12f) })
             }
             fun show() {
@@ -136,7 +136,7 @@ internal class PickPage(look: Look, private val core: Core, private val list: Li
                 tick.background = if (yes) look.shape(look.accent, 8f) else look.shape(0, 8f).apply { setStroke(px(2f), look.third) }
                 if (yes) tick.addView(Icon(look.c, Icon.CHECK, look.onAccent), FrameLayout.LayoutParams(px(18f), px(18f), Gravity.CENTER))
                 row.isSelected = yes
-                row.contentDescription = t.place(x.to) + ", " + t.fullDay(x.day) + ", " + if (yes) t.t("ticked", "מסומן") else t.t("not ticked", "לא מסומן")
+                row.contentDescription = t.place(x.to) + ", " + t.tripDate(x) + ", " + if (yes) t.t("ticked", "מסומן") else t.t("not ticked", "לא מסומן")
             }
             look.tappable(row, null) { if (!on.remove(x.id)) on.add(x.id); show(); button() }
             show()

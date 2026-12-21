@@ -15,7 +15,12 @@ import kotlin.math.roundToInt
  * With its screen closed Kav says little: not each step, and, up to Kav 5.5, not the end. Kav's own note of the trip
  * (Journal) fills that in. A trip finished that way is kept so it can go on, as the same trip, should Kav tell more of it.
  */
-internal class Recorder(private val store: Store, private val townOf: (Int, Double, Double) -> Int, private val journal: Journal? = null, private val log: (String) -> Unit) {
+internal class Recorder(
+    private val store: Store, private val townOf: (Int, Double, Double) -> Int, private val journal: Journal? = null,
+    /** The places the rider saved in Kav, to name a trip's end that Kav calls only "Current location". */
+    private val places: () -> List<Saved.Place> = { emptyList() },
+    private val log: (String) -> Unit,
+) {
 
     /** One of Kav's events. now: seconds since 1970. */
     @Synchronized fun event(e: JSONObject, now: Long) {
@@ -52,6 +57,9 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         tail(trip)?.let { t.put("tail", it) }
         t.put("to", e.optString("to")).put("seen", now).put("eta", e.optLong("eta"))
         end(trip, first = false)?.let { t.put("end", it.json()) }
+        // The streets the trip begins and ends on, for an end with no name and no stop near it.
+        street(trip, first = true)?.let { t.put("fromStreet", it) }
+        street(trip, first = false).let { if (it != null) t.put("toStreet", it) else t.remove("toStreet") }
 
         val index = step.optInt("index")
         val last = t.optInt("index", -1)
@@ -66,6 +74,9 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
             for (i in last until index) passed(t, steps, trip, i, now, i == last)
         }
         t.put("index", index)
+        // What's left of the trip from here: whether a ride is still ahead, and the walking still to do.
+        t.put("ahead", (index + 1 until steps.length()).any { steps.optJSONObject(it)?.optString("kind") in RIDES })
+        t.put("rest", (index until steps.length()).filter { steps.optJSONObject(it)?.optString("kind") == "walk" }.sumOf { walk(steps, trip, it) })
         // The way itself, to know what was passed while Kav says nothing.
         if (journal != null && t.optString("way") != key + t.optString("shape")) { store.setWay(JSONObject().put("trip", trip).put("steps", steps)); t.put("way", key + t.optString("shape")) }
         at(t, step, index, now, fresh || kind == "step", trip)
@@ -83,7 +94,7 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         x.put("n", x.optInt("n") + 1).put("t1", now)
         x.put("moved", maxOf(x.optDouble("moved", 0.0), Geo.metres(x.getDouble("a"), x.getDouble("o"), lat, lon)))
         // On the line's way: how far along it. Off it: how many places in a row, which at the end says the rider got off before.
-        val way = way(r.getJSONObject("leg"))
+        val way = if (tremp(r.getJSONObject("leg"))) DoubleArray(0) else way(r.getJSONObject("leg"))
         if (way.size >= 4) {
             val at = DoubleArray(1)
             val far = Geo.off(lat, lon, way, at)
@@ -113,6 +124,8 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
      */
     private fun aboard(r: JSONObject, leg: JSONObject, on: Long, off: Long): Boolean {
         val long = (time(leg, "arr", 0) - time(leg, "dep", 0)).takeIf { it > 0 } ?: (off - on)
+        // A tremp has no line to be on: it counts after five minutes, or half way through a shorter one.
+        if (tremp(leg)) return off - on >= minOf(5 * 60L, long / 2)
         val x = r.optJSONObject("fix")
         // Places found after the rider got off say nothing about before it.
         val left = if (x != null && left(x)) x.optInt("tail") else 0
@@ -179,7 +192,7 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
     /** What tells a trip from another: when it leaves, and when each of its rides does, as planned. */
     private fun key(trip: JSONObject): String {
         val legs = trip.optJSONArray("legs") ?: JSONArray()
-        return trip.optLong("dep").toString() + (0 until legs.length()).map { legs.getJSONObject(it) }.filter { it.optString("kind") == "ride" }.joinToString("") { "|" + it.optLong("dep") }
+        return trip.optLong("dep").toString() + (0 until legs.length()).map { legs.getJSONObject(it) }.filter { it.optString("kind") in RIDES }.joinToString("") { "|" + it.optLong("dep") }
     }
 
     /** A trip whose end Kav didn't tell, ended as near as can be known. */
@@ -225,15 +238,16 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         if (step.optString("kind") != "arrive") t.remove("there")
         else if (!t.has("there")) t.put("there", if (live || t.optLong("eta") <= 0) now else minOf(now, t.optLong("eta")))
         when (step.optString("kind")) {
-            "ride" -> if (leg != null) {
-                if (open != null && same(open.getJSONObject("leg"), leg)) {
+            // A tremp is ridden like a ride: from the moment its step comes. Waiting for the driver isn't counted.
+            "ride", "tremp" -> if (leg != null) {
+                if (open != null && same(open.getJSONObject("leg"), leg, step.optString("kind"))) {
                     // The same ride told again: its leg may know more now (another stop to get off at, live times).
-                    open.put("leg", slim(leg)).put("step", index)
+                    open.put("leg", slim(leg, step.optString("kind"))).put("step", index)
                 } else {
                     open?.put("off", now)
                     // Told as it happens, now is when the rider got on; told late, the bus's own time is better.
                     val on = if (live) now else minOf(now, time(leg, "dep", now))
-                    rides.put(JSONObject().put("leg", slim(leg)).put("step", index).put("on", on).put("wait", waited(t, on)))
+                    rides.put(JSONObject().put("leg", slim(leg, step.optString("kind"))).put("step", index).put("on", on).put("wait", if (step.optString("kind") == "tremp") 0 else waited(t, on)))
                 }
                 step.optLong("alightAt").takeIf { it > 0 }?.let { rides.getJSONObject(rides.length() - 1).put("est", it) }
                 t.remove("waiting")
@@ -252,12 +266,13 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         when (s.optString("kind")) {
             // By its step, so going back and over it again counts it once.
             "walk" -> (t.optJSONObject("walks") ?: JSONObject().also { t.put("walks", it) }).put("$i", walk(steps, trip, i))
-            "ride" -> if (!wasOn) {
+            "ride", "tremp" -> if (!wasOn) {
                 // Kav moved past it between two events (its screen was closed): by its own times.
+                val kind = s.optString("kind")
                 val leg = leg(t, trip, s.optInt("legIndex", -1)) ?: return
                 val off = minOf(now, time(leg, "arr", now))
                 val on = minOf(off, time(leg, "dep", off))
-                t.getJSONArray("rides").put(JSONObject().put("leg", slim(leg)).put("step", i).put("on", on).put("off", off).put("wait", waited(t, on)))
+                t.getJSONArray("rides").put(JSONObject().put("leg", slim(leg, kind)).put("step", i).put("on", on).put("off", off).put("wait", if (kind == "tremp") 0 else waited(t, on)))
                 t.remove("waiting")
             }
         }
@@ -286,12 +301,31 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
 
     private fun walked(t: JSONObject): Int = t.optInt("walk") + (t.optJSONObject("walks")?.let { w -> w.keys().asSequence().sumOf { w.optInt(it) } } ?: 0)
 
-    private fun same(a: JSONObject, b: JSONObject): Boolean =
-        a.optString("lineNumber") == b.optString("lineNumber") && a.optJSONObject("from")?.optString("stop") == b.optJSONObject("from")?.optString("stop") &&
-            a.optJSONObject("from")?.optString("name") == b.optJSONObject("from")?.optString("name")
+    /**
+     * The same ride told again. kind: the step's, "ride" or "tremp": a tremp keeps where and when it began when the rider
+     * picks another place to get off, and only that changes; a ride is its line from its stop.
+     */
+    private fun same(a: JSONObject, b: JSONObject, kind: String = "ride"): Boolean =
+        a.optString("kind", "ride") == kind && line(a) == line(b) && a.optJSONObject("from")?.optString("stop") == b.optJSONObject("from")?.optString("stop") &&
+            a.optJSONObject("from")?.optString("name") == b.optJSONObject("from")?.optString("name") && (kind != "tremp" || a.optLong("dep") == b.optLong("dep"))
 
-    private fun slim(leg: JSONObject) = JSONObject().apply {
+    /** A leg's line number; none when Kav gives null, as slim() leaves it out. */
+    private fun line(leg: JSONObject) = if (leg.isNull("lineNumber")) "" else leg.optString("lineNumber")
+
+    private fun slim(leg: JSONObject, kind: String = "ride") = JSONObject().apply {
+        put("kind", kind)
         for (k in listOf("lineNumber", "mode", "from", "to", "dep", "arr", "liveDep", "liveArr", "metres", "shape", "stopList")) if (!leg.isNull(k)) put(k, leg.get(k))
+    }
+
+    private fun tremp(leg: JSONObject) = leg.optString("kind") == "tremp"
+
+    /** The first street of a trip's first walk, or the last of its last: where it begins or ends, when nothing names it. */
+    private fun street(trip: JSONObject, first: Boolean): String? {
+        val legs = trip.optJSONArray("legs") ?: return null
+        val leg = legs.optJSONObject(if (first) 0 else legs.length() - 1)?.takeIf { it.optString("kind") == "walk" } ?: return null
+        val turns = leg.optJSONArray("turns") ?: return null
+        val names = (0 until turns.length()).mapNotNull { turns.optJSONObject(it)?.optString("street")?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        return if (first) names.firstOrNull() else names.lastOrNull()
     }
 
     private fun time(leg: JSONObject, k: String, or: Long): Long =
@@ -306,7 +340,7 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
     /** How long the plan gives from getting off the last ride to the end, in seconds. Null for a trip that ends another way. */
     private fun tail(trip: JSONObject): Long? {
         val legs = trip.optJSONArray("legs") ?: return null
-        val last = (legs.length() - 1 downTo 0).map { legs.getJSONObject(it) }.firstOrNull { it.optString("kind") != "walk" }?.takeIf { it.optString("kind") == "ride" } ?: return null
+        val last = (legs.length() - 1 downTo 0).map { legs.getJSONObject(it) }.firstOrNull { it.optString("kind") != "walk" }?.takeIf { it.optString("kind") in RIDES } ?: return null
         return (trip.optLong("arr") - last.optLong("arr")).takeIf { trip.has("arr") && last.optLong("arr") > 0 && it >= 0 }
     }
 
@@ -329,29 +363,48 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         var partly = false
         // Whether the phone was found on the way at all. Without its location Kav goes by the timetable alone, and then says nothing about being late.
         var located = false
+        // Ended by the rider before the end. A ride still ahead, or the last one with more than a few minutes to go, ends the
+        // trip where they were; on the last walk, or the last ride close to its stop, they know the way: they got there.
+        val ended = reason == "ended" && t.optLong("eta").let { it <= 0 || it - now > 60 }
+        var cut = ended && t.optBoolean("ahead")
+        // The last ride ridden in public transport, and whether a tremp came after it: "Arrived on time" goes by its timetable.
+        var plannedEnd = 0L; var trempLast = false; var tremped = false
         for (i in 0 until list.length()) {
             val r = list.getJSONObject(i)
             val leg = r.getJSONObject("leg")
+            val isTremp = tremp(leg)
             val on = r.optLong("on")
             val due = maxOf(r.optLong("est"), if (r.has("est")) 0 else time(leg, "arr", 0))
             var share = 1.0
             var off = if (r.has("off")) r.optLong("off") else when (reason) {
-                // Ended on board. Close to the stop that's the rider putting the phone away; before it, they got off early.
-                "ended" -> { if (due > on && now < due - NEARLY_S) share = ((now - on).toDouble() / (due - on)).coerceIn(0.0, 1.0); now }
+                "ended" -> {
+                    // Ended on board: close to the stop, and the last ride, it's the rider putting the phone away.
+                    val near = due > on && now >= due - NEARLY_S
+                    if (due > on && !near) { share = ((now - on).toDouble() / (due - on)).coerceIn(0.0, 1.0); cut = true }
+                    else if (t.optBoolean("ahead")) cut = true
+                    if (near && !t.optBoolean("ahead")) maxOf(now, due) else now
+                }
                 "arrived" -> now
                 else -> if (due in on..now) due else seen
             }
             val x = r.optJSONObject("fix")
-            if (x != null && left(x) && x.optLong("onAt") > on) { share = x.optDouble("along"); off = x.optLong("onAt") }
+            // A tremp has no line to be off: where the phone was says nothing about where its road went.
+            if (!isTremp && x != null && left(x) && x.optLong("onAt") > on) { share = x.optDouble("along"); off = x.optLong("onAt"); cut = cut || ended }
             // Ended on board: where the phone was then is truer than the time.
-            else if (share < 1 && x != null && x.has("onAt") && x.optInt("tail") == 0 && now - x.optLong("onAt") < 150) share = x.optDouble("along")
+            else if (!isTremp && share < 1 && x != null && x.has("onAt") && x.optInt("tail") == 0 && now - x.optLong("onAt") < 150) share = x.optDouble("along")
             if (!aboard(r, leg, on, off)) { log("Ride left out: not on board, as far as the phone could tell"); continue }
             if ((x?.optInt("n") ?: 0) >= 2) located = true
-            ride(leg, on, off, r.optInt("wait"), share)?.let { rides += it; partly = share < 1 }
+            ride(leg, on, off, r.optInt("wait"), share)?.let {
+                rides += it; partly = share < 1
+                if (isTremp) { tremped = true; trempLast = true } else { trempLast = false; plannedEnd = leg.optLong("arr") }
+            }
         }
         if (rides.isEmpty()) { log("Trip not kept: no ride in it"); return }
         val start = Place.of(t.optJSONObject("start")) ?: rides.first().from
-        val arrived = reason == "arrived" || (!partly && reason == "ended" && now >= t.optLong("eta") - 5 * 60)
+        partly = partly || cut
+        // Got there: the whole of its last walk counts, and it ends when Kav reckoned it would.
+        val there0 = ended && !cut
+        val arrived = reason == "arrived" || (reason == "ended" && !cut && !ended)
         val end = if (partly) rides.last().to else Place.of(t.optJSONObject("end")) ?: rides.last().to
         // There when Kav's Arrive step came, or when the rider ended it, whichever was first.
         val there = t.optLong("there").takeIf { it > 0 }
@@ -359,18 +412,45 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         // A last walk that takes far longer than planned is a trip left running, not a walk: it ends as planned, and how late it was isn't known.
         val walked = if (t.has("tail")) rides.last().arr + t.optLong("tail") else null
         val left = told != null && walked != null && told > walked + LEFT_S
-        val arr = if (left) walked!! else told ?: maxOf(rides.last().arr, minOf(seen, maxOf(t.optLong("eta"), rides.last().arr)))
-        // Where they stood has no name worth keeping: the stop they got on at, or off at, says more.
-        fun named(vararg s: String, stop: Place) = s.firstOrNull { !nameless(it) } ?: stop.name
-        val from = named(t.optString("from"), start.name, stop = rides.first().from)
-        val to = if (partly) end.name else named(t.optString("to"), end.name, stop = rides.last().to)
+        val arr = when {
+            there0 -> maxOf(now, t.optLong("eta"), rides.last().arr)
+            left -> walked!!
+            else -> told ?: maxOf(rides.last().arr, minOf(seen, maxOf(t.optLong("eta"), rides.last().arr)))
+        }
+        val from = name(t.optString("from"), start, rides.first().from, first = true, street = t.optString("fromStreet"))
+        val to = if (partly) end else name(t.optString("to"), end, rides.last().to, first = false, street = t.optString("toStreet"))
         val began = t.optLong("began")
-        // A trip is often started at home long before leaving: it begins with its first walk, not with the tap.
-        val dep = maxOf(began, rides.first().dep - rides.first().waitS - LEAVE_S).coerceAtMost(rides.first().dep)
-        store.add(Trip("trip:$began", Source.FOLLOWED, Place(from, start.lat, start.lon, start.town, start.code),
-            Place(to, end.lat, end.lon, end.town, end.code), dep, maxOf(arr, rides.last().arr),
-            if (arrived && located && !left) t.optLong("plan") else 0, walked(t), rides))
+        // A trip is often started at home long before leaving: it begins with its first walk, not with the tap. With a
+        // tremp first, when the tremp does: waiting for the driver isn't the trip.
+        val first = rides.first()
+        val dep = if (first.mode == Mode.TREMP) first.dep else maxOf(began, first.dep - first.waitS - LEAVE_S).coerceAtMost(first.dep)
+        // Arrived on time: by Kav's plan; with a tremp, the tremp isn't judged, and a bus or train after it by its own timetable.
+        val planned = when {
+            !(arrived && located && !left) -> 0L
+            !tremped -> t.optLong("plan")
+            !trempLast && plannedEnd > 0 && t.has("tail") -> plannedEnd + t.optLong("tail")
+            else -> 0L
+        }
+        store.add(Trip("trip:$began", Source.FOLLOWED, from, to, dep, maxOf(arr, rides.last().arr), planned,
+            walked(t) + if (there0) t.optInt("rest") else 0, rides))
         log("Trip kept: ${rides.size} ride(s)")
+    }
+
+    /**
+     * A trip's end, named: as Kav named it; else a place the rider saved, when it's at one; else the stop it began or ended
+     * at, or "near" it, a short walk away; else the street it began or ended on; else just where it is (its town).
+     */
+    private fun name(label: String, at: Place, stop: Place, first: Boolean, street: String): Place {
+        if (!nameless(label)) return Place(label, at.lat, at.lon, at.town, at.code)
+        if (at.located) Saved.at(places(), at.lat, at.lon)?.let { return Place(it.name, at.lat, at.lon, at.town) }
+        if (at.name.isNotBlank() && !nameless(at.name)) return at
+        if (at.located && stop.located && stop.name.isNotBlank()) {
+            val m = Geo.metres(at.lat, at.lon, stop.lat, stop.lon)
+            if (m <= AT_STOP_M) return Place(stop.name, at.lat, at.lon, at.town.takeIf { it > 0 } ?: stop.town, stop.code)
+            if (m <= NEAR_M) return Place(stop.name, at.lat, at.lon, at.town.takeIf { it > 0 } ?: stop.town, stop.code, near = true)
+        } else if (!at.located && stop.name.isNotBlank()) return stop
+        if (street.isNotBlank()) return Place(street, at.lat, at.lon, at.town)
+        return Place("", at.lat, at.lon, at.town.takeIf { it > 0 } ?: stop.town)
     }
 
     /** share: how much of the ride was ridden, below 1 when the rider got off early. Null for next to nothing. */
@@ -388,6 +468,9 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
             from.located && to.located -> Geo.metres(from.lat, from.lon, to.lat, to.lon) * Geo.DETOUR
             else -> 0.0
         }
+        val isTremp = tremp(leg)
+        // A tremp left where there's no stop: Kav names it by the stop nearest it.
+        if (isTremp && to.code == 0 && to.name.isNotBlank()) to = Place(to.name, to.lat, to.lon, to.town, 0, near = true)
         if (share < 1) {
             if (off - on < 60) return null
             metres *= share
@@ -396,10 +479,10 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
                 stops = stops.take(((stops.size - 1) * share).roundToInt() + 1)
                 if (stops.size < 2) return null
                 to = place(stops.last()) ?: to
-            }
+            } else if (road.size >= 4) road.let { r -> to = Place("", r[r.size - 2], r[r.size - 1], townOf(0, r[r.size - 2], r[r.size - 1])) }
         }
         if (road.size < 4 && stops.size >= 2) road = through.copyOf(stops.size * 2)
-        return Ride(if (leg.isNull("lineNumber")) "" else leg.optString("lineNumber"), Mode.of(leg.optInt("mode", 3)), from, to, on, maxOf(off, on), wait,
+        return Ride(if (isTremp || leg.isNull("lineNumber")) "" else leg.optString("lineNumber"), if (isTremp) Mode.TREMP else Mode.of(leg.optInt("mode", 3)), from, to, on, maxOf(off, on), wait,
             metres.roundToInt(), if (road.size >= 4) Geo.encode(Geo.simplify(road, 25.0)) else "",
             stops.filter { !it.isNull("name") && it.optString("name").isNotEmpty() }.map { it.optString("name") },
             codes = stops.filter { !it.isNull("name") && it.optString("name").isNotEmpty() }.map(::stopCode))
@@ -412,7 +495,13 @@ internal class Recorder(private val store: Store, private val townOf: (Int, Doub
         const val SURE_S = 2L
         /** Seen going on this long ago is as good as just now. */
         const val JUST_S = 3 * 60L
-        const val NEARLY_S = 4 * 60L
+        /** Ended on the last ride this near its stop: the rider knows the way from there, and got there. */
+        const val NEARLY_S = 5 * 60L
+        /** What a rider rides: a ride, or a tremp. */
+        private val RIDES = setOf("ride", "tremp")
+        /** This close to a stop is at it; up to this, near it. */
+        const val AT_STOP_M = 50.0
+        const val NEAR_M = 300.0
         const val LEAVE_S = 30 * 60L
         /** This much later than planned at the end, after the last ride, is no walk any more. */
         const val LEFT_S = 15 * 60L

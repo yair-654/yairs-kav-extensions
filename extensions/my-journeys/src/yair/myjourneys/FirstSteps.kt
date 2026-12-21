@@ -155,13 +155,29 @@ internal class FirstStops(look: Look, private val n: Int) : Chart(look, 34f) {
 
     companion object {
         const val OF = 5
-        fun words(t: Texts, n: Int): Pair<String, String> = when (n) {
-            1 -> t.t("Your story has started.", "הסיפור שלכם התחיל.") to t.t("2 more trips to your first recap", "עוד 2 נסיעות והסיכום הראשון מוכן")
-            2 -> t.t("Almost there.", "כמעט שם.") to t.t("1 more trip to your first recap", "עוד נסיעה אחת והסיכום הראשון מוכן")
-            3 -> t.t("Your first recap is ready!", "הסיכום הראשון מוכן!") to t.t("2 more trips to find out your title", "עוד 2 נסיעות ותגלו מה התואר שלכם")
-            else -> t.t("One more stop.", "עוד תחנה אחת.") to t.t("Your next trip reveals your title", "בנסיעה הבאה תגלו מה התואר שלכם")
+        /**
+         * n: trips Started this month. had: an earlier month already had a recap, so this one's isn't the first. before:
+         * trips were Started before this month. A recap
+         * is promised only as it really comes: once this month has Recap.LEAST trips; a title once it has five.
+         */
+        fun words(t: Texts, n: Int, had: Boolean = false, before: Boolean = had): Pair<String, String> {
+            val left = Recap.LEAST - n
+            val next = when {
+                left == 1 -> if (had) t.t("1 more trip to this month's recap", "עוד נסיעה אחת והסיכום של החודש מוכן") else t.t("1 more trip to your first recap", "עוד נסיעה אחת והסיכום הראשון מוכן")
+                left > 1 -> if (had) t.t("$left more trips to this month's recap", "עוד $left נסיעות והסיכום של החודש מוכן") else t.t("$left more trips to your first recap", "עוד $left נסיעות והסיכום הראשון מוכן")
+                n == OF - 1 -> t.t("Your next trip reveals your title", "בנסיעה הבאה תגלו מה התואר שלכם")
+                else -> (OF - n).let { k -> t.t("$k more trips to find out your title", "עוד $k נסיעות ותגלו מה התואר שלכם") }
+            }
+            val lead = when {
+                n <= 0 -> t.t("A new month has begun.", "חודש חדש התחיל.")
+                n == 1 -> if (before) t.t("The month is under way.", "החודש יצא לדרך.") else t.t("Your story has started.", "הסיפור שלכם התחיל.")
+                left > 0 -> t.t("Almost there.", "כמעט שם.")
+                n == Recap.LEAST -> if (had) t.t("This month's recap is ready!", "הסיכום של החודש מוכן!") else t.t("Your first recap is ready!", "הסיכום הראשון מוכן!")
+                else -> t.t("One more stop.", "עוד תחנה אחת.")
+            }
+            return lead to next
         }
-        fun card(look: Look, n: Int): View = words(look.t, n).let { (lead, next) -> look.card(look.column(
+        fun card(look: Look, n: Int, had: Boolean = false, before: Boolean = had): View = words(look.t, n, had, before).let { (lead, next) -> look.card(look.column(
             look.label(lead, 18f, 700), look.gap(2f), look.label(next, 15f, 400, look.second), look.gap(12f), FirstStops(look, n))) }
     }
 }

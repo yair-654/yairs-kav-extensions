@@ -145,14 +145,21 @@ internal class Overview(private val look: Look, private val core: Core, private 
     private fun story(ready: Ready): View? {
         if (core.store.flag("rode") == "yes") return null
         if (ready.all.count { it.source == Source.FOLLOWED } >= FirstStops.OF) { core.io { core.store.setFlag("rode", "yes") }; return null }
-        return if (ready.all.size >= FirstStops.OF) null else FirstStops.card(look, ready.all.size)
+        if (ready.all.size >= FirstStops.OF) return null
+        // Counted in the month a recap would be of, so what it promises is what that recap needs.
+        val followed = ready.all.filter { it.source == Source.FOLLOWED }
+        if (followed.isEmpty()) return null
+        val month = Period.of(Period.Kind.MONTH, core.today())
+        val n = followed.count { it.day in month }
+        val had = followed.filter { it.day < month.start }.groupingBy { it.day.withDayOfMonth(1) }.eachCount().values.any { it >= Recap.LEAST }
+        return FirstStops.card(look, n.coerceAtMost(FirstStops.OF - 1), had, followed.any { it.day < month.start })
     }
 
     /** A small line while a trip goes on: it isn't in the list yet. Only on a time it will be in. */
     private fun underWay(): View? = if (!going || period.kind != Period.Kind.ALL && core.today() !in period) null else look.row().apply {
         gravity = Gravity.TOP
         setPadding(look.px(6f), 0, look.px(6f), 0)
-        addView(View(look.c).apply { background = look.shape(look.ink, 4f) }, LinearLayout.LayoutParams(look.px(8f), look.px(8f)).apply { topMargin = look.px(6f) })
+        addView(Breath(look.c).apply { background = look.shape(look.ink, 4f) }, LinearLayout.LayoutParams(look.px(8f), look.px(8f)).apply { topMargin = look.px(6f) })
         val lead = t.t("A trip is under way.", "יש נסיעה פעילה.")
         val words = android.text.SpannableString(lead + " " + t.t("It's added here when it ends, or when you tap End trip.", "היא תתווסף לכאן כשתסתיים, או כשתקישו על סיום נסיעה."))
         words.setSpan(android.text.style.ForegroundColorSpan(look.text), 0, lead.length, 0)
@@ -267,7 +274,7 @@ internal class Overview(private val look: Look, private val core: Core, private 
      */
     private fun compared(ready: Ready): String? {
         val s = ready.s; val was = ready.was
-        if (was == null || was.empty || s.metres == 0L || s.about || was.about || was.period.start < at(core.store.since).toLocalDate()) return null
+        if (was == null || was.empty || s.metres == 0L || s.about || was.about || was.period.start < dayOf(core.store.since)) return null
         val today = core.today()
         val before = if (today in s.period) {
             val gone = ChronoUnit.DAYS.between(s.period.start, today)
@@ -299,9 +306,15 @@ internal class Overview(private val look: Look, private val core: Core, private 
 
     private fun more(ready: Ready) {
         val s = ready.s
-        val top = s.lines.firstOrNull()
+        val tops = s.topLines
         val modes = Mode.entries.filter { (s.ridesBy[it] ?: 0) > 0 }
-        if (modes.isNotEmpty()) part("lines", Icon.BUS, t.t("Lines", "קווים"), if (top != null) t.t("Mostly ${top.line}, ${t.times(top.times)}", "בעיקר ${t.iso(top.line)}, ${t.times(top.times)}") else t.rides(s.rides.size)) {
+        // "Most often", which is true of the top line even when it isn't most rides; two that tie are both named.
+        val linesSay = when (tops.size) {
+            1 -> t.t("Most often ${tops[0].line}, ${t.times(tops[0].times)}", "הכי הרבה ${t.iso(tops[0].line)}, ${t.times(tops[0].times)}")
+            2 -> t.t("Most often ${tops[0].line} and ${tops[1].line}", "הכי הרבה ${t.iso(tops[0].line)} ו-${t.iso(tops[1].line)}")
+            else -> t.rides(s.transit.size)
+        }
+        if (modes.isNotEmpty()) part("lines", Icon.BUS, t.t("Lines", "קווים"), linesSay) {
             add(modes(s, modes), 0f)
             if (s.lines.isNotEmpty()) list(this, t.t("Your lines", "הקווים שלכם"), s.lines.size) { i ->
                 val l = s.lines[i]
@@ -321,7 +334,13 @@ internal class Overview(private val look: Look, private val core: Core, private 
         }
         val known = s.trips.any { it.source != Source.SEARCH }
         val b = bars(ready)
-        if (b != null || known) part("days", Icon.CLOCK, t.t("Days and times", "ימים ושעות"), s.topWeekday?.let { d -> if (d == 6) t.t("Mostly on Saturday", "בעיקר בשבת") else t.t("Mostly on ${t.weekday(d)}s", "בעיקר ב${t.weekday(d)}") } ?: "") {
+        val w = s.topWeekdays
+        val daysSay = when (w.size) {
+            1 -> t.t("Most often on ${t.weekday(w[0])}s", "הכי הרבה ב${t.weekday(w[0])}")
+            2 -> t.t("Most often on ${t.weekday(w[0])}s and ${t.weekday(w[1])}s", "הכי הרבה ב${t.weekday(w[0])} וב${t.weekday(w[1])}")
+            else -> ""
+        }
+        if (b != null || known) part("days", Icon.CLOCK, t.t("Days and times", "ימים ושעות"), daysSay) {
             b?.let { (bars, say) -> small(this, if (s.measured) t.t("Distance", "מרחק") else t.t("Trips", "נסיעות"), say); add(bars, 0f) }
             if (known) { small(this, t.t("When you travel", "מתי אתם נוסעים")); add(Rhythm(look, s.rhythm), 0f) }
         }
@@ -465,16 +484,16 @@ internal class Overview(private val look: Look, private val core: Core, private 
         fun trip(r: Ride) = show(s.trips.firstOrNull { r in it.rides })
         /** The trips of some days: the one there is, or a list of them. */
         fun days(from: LocalDate, to: LocalDate): () -> Unit = { s.trips.filter { it.day in from..to }.let { l -> if (l.size == 1) TripPage(look, core, l[0]) else TripsPage(look, core, period, from..to) }; Unit }
-        fun what(r: Ride) = "${t.ride(r)} · ${t.shortDay(at(r.dep).toLocalDate())}"
+        fun what(r: Ride) = "${t.ride(r)} · ${t.shortDay(dayOf(r.dep))}"
         s.longest?.let { r -> row(Icon.ROAD, t.t("Longest ride", "הנסיעה הארוכה ביותר"), t.km(r.metres.toLong()), what(r), trip(r)) }
         s.longestTime?.let { r -> row(Icon.CLOCK, t.t("Longest ride by time", "הנסיעה הארוכה ביותר בזמן"), t.length(r.seconds), what(r) + t.guess(r.guessed), trip(r)) }
-        s.longestTrip?.let { x -> row(Icon.PIN, t.t("Longest trip", "הנסיעה הארוכה ביותר כולל החלפות"), t.length(x.seconds), (if (x.rides.size > 1 && !t.he) "With changes and waiting · " else "") + t.shortDay(x.day) + t.guess(x.guessed), show(x)) }
+        s.longestTrip?.let { x -> row(Icon.PIN, t.t("Longest trip", "הנסיעה הארוכה ביותר כולל החלפות"), t.length(x.seconds), (if (x.rides.size > 1 && !t.he) "With changes and waiting · " else "") + t.beganShort(x) + t.guess(x.guessed), show(x)) }
         s.longestWait?.let { r -> row(Icon.CLOCK, t.t("Longest wait", "ההמתנה הארוכה ביותר"), t.length(r.waitS.toLong()), listOf(t.ride(r), t.place(r.from)).joinToString(" · "), trip(r)) }
         s.busiest?.takeIf { (s.tripsByDay[it] ?: 0) > 1 }?.let { d -> row(Icon.STAR, t.t("Busiest day", "היום העמוס ביותר"), t.trips(s.tripsByDay[d]!!), t.day(d), days(d, d)) }
         if (s.measured && s.activeDays > 1) s.furthest?.let { d -> row(Icon.ROAD, t.t("Most km in a day", "היום עם הכי הרבה ק״מ"), t.km(s.byDay[d]!!), t.day(d), days(d, d)) }
         s.earliest?.let { x -> row(Icon.CLOCK, t.t("Earliest start", "היציאה המוקדמת ביותר"), t.clock(x.dep), t.day(x.day), show(x)) }
         s.latest?.let { x -> row(Icon.CLOCK, t.t("Latest start", "היציאה המאוחרת ביותר"), t.clock(x.dep), t.began(x), show(x)) }
-        s.mostChanges?.let { x -> row(Icon.ROAD, t.t("Most changes in a trip", "הכי הרבה החלפות בנסיעה"), t.num(x.changes), t.day(x.day), show(x)) }
+        s.mostChanges?.let { x -> row(Icon.ROAD, t.t("Most changes in a trip", "הכי הרבה החלפות בנסיעה"), t.num(x.changes), t.began(x), show(x)) }
         if (s.streak > 1) row(Icon.CHECK, t.t("Days in a row", "ימים ברצף"), t.num(s.streak), t.t("with a trip on each", "עם נסיעה בכל אחד"), s.streakEnd?.let { days(it.minusDays(s.streak - 1L), it) })
         s.onTime?.let { row(Icon.CLOCK, t.t("Arrived on time", "הגעתם בזמן"), "$it%", t.t("within 5 min of Kav's plan", "עד 5 דק׳ מהתכנון של Kav")) }
         if (s.savedG >= 500) row(Icon.LEAF, t.t("CO₂ saved", "CO₂ שנחסך"), (if (s.savedG < 10_000) String.format(java.util.Locale.US, "%.1f", s.savedG / 1000.0) else t.num(s.savedG / 1000)) + t.t(" kg", " ק״ג"), t.t("against the same way by taxi", "לעומת אותה דרך במונית"))
@@ -489,7 +508,8 @@ internal object TripCard {
     fun of(look: Look, x: Trip, core: Core, open: () -> Unit): View {
         val t = look.t
         val box = look.column().apply { setPadding(look.px(16f), look.px(14f), look.px(16f), look.px(14f)); background = look.shape(look.surface, look.rCard, look.edge); clipToOutline = true }
-        val day = if (x.day.year == core.today().year) t.day(x.day) else t.fullDay(x.day)
+        // A trip after midnight is the evening before's, as in Kav: said as that night, so 1:10 AM isn't taken for the morning.
+        val day = if (at(x.dep).hour < 4) t.beganShort(x) else if (x.day.year == core.today().year) t.day(x.day) else t.fullDay(x.day)
         val whole = x.rides.isNotEmpty() && x.arr > x.dep && x.metres > 0
         box.addView(look.label(day + if (x.source == Source.SEARCH) "" else " · " + t.iso(t.clock(x.dep) + if (whole) "–" + t.clock(x.arr) else ""), 13f, 600, look.second, 1))
         val ends = look.row()
@@ -663,4 +683,26 @@ internal class Finding(private val look: Look, private val core: Core) : LinearL
         fun how(t: Texts) = t.t("A ticket shows your line and where you got on, but not always where you got off. So we look at where you went next that day, and ask Kav's planner which stop on your line fits best. It's a good guess, not a fact.\n\nIt runs slowly in the background, and waits while you use the rest of Kav.",
             "בכרטיס כתובים הקו ותחנת העלייה, אבל לא תמיד תחנת הירידה. לכן בודקים לאן המשכתם באותו יום, ושואלים את המתכנן של Kav איזו תחנה בקו הכי מתאימה. זו השערה טובה, לא עובדה.\n\nזה קורה לאט ברקע, ומחכה כשאתם משתמשים בשאר Kav.")
     }
+}
+
+/**
+ * The dot of a trip under way, breathing softly: from full to half strength and back, every two seconds. Only while it's
+ * shown; still when the phone's "Remove animations" is on.
+ */
+internal class Breath(c: android.content.Context) : View(c) {
+    private val breath = android.animation.ObjectAnimator.ofFloat(this, View.ALPHA, 1f, .45f).apply {
+        duration = 1000; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
+        interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+    }
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    private fun run(on: Boolean) {
+        if (on && isAttachedToWindow && android.animation.ValueAnimator.areAnimatorsEnabled()) { if (!breath.isStarted) breath.start() }
+        else { breath.cancel(); alpha = 1f }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); run(isShown) }
+    override fun onDetachedFromWindow() { run(false); super.onDetachedFromWindow() }
+    override fun onVisibilityAggregated(visible: Boolean) { super.onVisibilityAggregated(visible); run(visible) }
 }

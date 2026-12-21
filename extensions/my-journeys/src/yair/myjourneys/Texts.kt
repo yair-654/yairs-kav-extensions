@@ -74,7 +74,8 @@ internal class Texts(val he: Boolean, private val h12: Boolean, val heStops: Boo
     }
 
     /** A place's name, its town's when it has none, or where the rider was. */
-    fun place(p: Place): String = stop(p.name, Towns.station(p.code)).ifBlank { town(p.town).ifBlank { t("Where you were", "מהמקום שהייתם בו") } }
+    fun place(p: Place): String = stop(p.name, Towns.station(p.code)).let { n -> if (p.near && n.isNotBlank()) t("Near $n", "ליד $n") else n }
+        .ifBlank { town(p.town).ifBlank { t("Where you were", "מהמקום שהייתם בו") } }
 
     /** A train station is often called only by its town, so it says what it is. */
     fun stop(name: String, station: Boolean) = if (!station || name.isBlank() || name.contains("רכבת") || name.contains("station", true)) name else if (name.any { it in 'א'..'ת' }) "תחנת רכבת $name" else "$name train station"
@@ -83,15 +84,21 @@ internal class Texts(val he: Boolean, private val h12: Boolean, val heStops: Boo
     fun trip(x: Trip): String = if (!x.to.known && x.rides.isNotEmpty()) x.rides.last().let { r -> if (r.from.known) place(r.from).let { p -> t("${ride(r)} from $p", "${ride(r)} מ${if (p[0] in 'א'..'ת') p else "-" + iso(p)}") } else ride(r) } else place(x.to)
 
     /** The day a trip began, said so one after midnight can't be taken for that day's morning. */
-    fun began(x: Trip): String = if (at(x.dep).hour >= 4) day(x.day) else x.day.dayOfWeek.value.let { v ->
-        val now = v % 7; val was = (now + 6) % 7
-        t("Night between ${enDays[was]} and ${enDays[now]}, ${f("MMMM d").format(x.day)}", "בלילה שבין ${heDays[was]} ל${heDays[now]}, ${shortDay(x.day)}")
+    fun began(x: Trip): String = at(x.dep).toLocalDate().let { d ->
+        if (at(x.dep).hour >= 4) day(d) else (d.dayOfWeek.value % 7).let { now ->
+            val was = (now + 6) % 7
+            t("Night between ${enDays[was]} and ${enDays[now]}, ${f("MMMM d").format(d)}", "בלילה שבין ${heDays[was]} ל${heDays[now]}, ${shortDay(d)}")
+        }
     }
     /** The same, short: "night of Dec 13–14". */
-    fun beganShort(x: Trip): String = if (at(x.dep).hour >= 4) shortDay(x.day) else x.day.minusDays(1).let { was ->
-        if (was.month == x.day.month) (if (he) "הלילה שבין ${was.dayOfMonth} ל-${shortDay(x.day)}" else "night of ${shortDay(was)}–${x.day.dayOfMonth}")
-        else t("night of ${shortDay(was)}–${shortDay(x.day)}", "הלילה שבין ${shortDay(was)} ל-${shortDay(x.day)}")
+    fun beganShort(x: Trip): String = at(x.dep).toLocalDate().let { d ->
+        if (at(x.dep).hour >= 4) shortDay(d) else d.minusDays(1).let { was ->
+            if (was.month == d.month) (if (he) "הלילה שבין ${was.dayOfMonth} ל-${shortDay(d)}" else "night of ${shortDay(was)}–${d.dayOfMonth}")
+            else t("night of ${shortDay(was)}–${shortDay(d)}", "הלילה שבין ${shortDay(was)} ל-${shortDay(d)}")
+        }
     }
+    /** The date a trip is shown with, with its year: a trip after midnight says the night it was. */
+    fun tripDate(x: Trip): String = if (at(x.dep).hour >= 4) fullDay(at(x.dep).toLocalDate()) else beganShort(x) + (if (he) " " else ", ") + at(x.dep).year
     /** Added to a record whose time is worked out. */
     fun guess(yes: Boolean) = if (yes) t(" · estimate", " · הערכה") else ""
 
@@ -100,7 +107,7 @@ internal class Texts(val he: Boolean, private val h12: Boolean, val heStops: Boo
     fun changes(n: Int) = t("${num(n)} changes", "${num(n)} החלפות")
 
     fun mode(m: Mode) = when (m) {
-        Mode.BUS -> t("Bus", "אוטובוס"); Mode.TRAIN -> t("Train", "רכבת"); Mode.LIGHT -> t("Light rail", "רכבת קלה"); Mode.OTHER -> t("Other", "אחר")
+        Mode.BUS -> t("Bus", "אוטובוס"); Mode.TRAIN -> t("Train", "רכבת"); Mode.LIGHT -> t("Light rail", "רכבת קלה"); Mode.OTHER -> t("Other", "אחר"); Mode.TREMP -> t("Tremp", "טרמפ")
     }
 
     fun ride(r: Ride): String = if (r.line.isBlank() || r.mode == Mode.TRAIN) mode(r.mode) else t("Line ${r.line}", "קו ${iso(r.line)}")

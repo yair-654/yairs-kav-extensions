@@ -88,8 +88,24 @@ internal class OldTrips(private val app: Context, private val kav: Kav, private 
     /** How many rides Kav's ride history has from before My Journeys. */
     fun historySize(): Int = history().count { it.optLong("at") / 1000 < store.since }
 
-    /** Where riders of Yair's Rav-Pass extension really got off, which it keeps on the phone for this: by the ride's key. */
-    private fun realStops(): JSONObject = runCatching { JSONObject(File(app.noBackupFilesDir, "yair.rides.json").readText()) }.getOrDefault(JSONObject())
+    /**
+     * Where riders of Yair's Rav-Pass extension really got off, which it keeps on the phone for this: by Rav-Pass's ride
+     * id, the end of that ride's key in Kav's ride history ("ext:<its id>:<ride>"). The stop by the ministry's number, and
+     * its name. Rav-Pass writes it only for rides whose stop the rider picked on its pay screen.
+     */
+    private fun realStops(): Map<String, Pair<Int, String>> = runCatching {
+        val a = JSONArray(File(app.filesDir, "ext-shared/ravpass-pay/real-stops.json").readText())
+        val out = HashMap<String, Pair<Int, String>>()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val code = o.optString("to").toIntOrNull()?.takeIf { it > 0 } ?: continue
+            out[o.optString("ride")] = code to (if (o.isNull("toName")) "" else o.optString("toName"))
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    /** The ride id in a Rav-Pass ride's key, null for anyone else's. */
+    private fun ravPass(key: String): String? = key.takeIf { it.startsWith("ext:") && it.substringBeforeLast(':').endsWith("/ravpass-pay") }?.substringAfterLast(':')
 
     /**
      * Copies rides new in Kav's ride history, and finds stops that weren't found before. A ride stays copied when Kav's
@@ -110,7 +126,7 @@ internal class OldTrips(private val app: Context, private val kav: Kav, private 
             val was = kept[key]
             // A ride's line or end can be read a little after the ride itself.
             val line = o.text("line"); val from = o.text("from"); val said = o.text("to")
-            val known = real.optJSONObject(key)
+            val known = ravPass(key)?.let { real[it] }
             val same = was != null && line == was.line && from == was.fromSaid && said == was.said && (known == null || was.to != null)
             if (same && !(ready && was!!.unfound && !was.looked)) return@forEachIndexed
             val kind = when (o.optString("kind")) {
@@ -120,8 +136,7 @@ internal class OldTrips(private val app: Context, private val kav: Kav, private 
             // A train ticket's exit is where the gate opened. A bus ticket a pay extension made has the end it was told to give.
             val trust = train || !key.startsWith("ext:")
             val (a, b) = stops.pair(from, if (trust) said else "", train)
-            val end = known?.let { k -> Place(k.optString("name"), k.optDouble("lat", 0.0), k.optDouble("lon", 0.0), 0, k.optInt("code")).takeIf { it.located } }
-                ?.let { Place(it.name, it.lat, it.lon, stops.town(it.code, it.lat, it.lon), it.code) }
+            val end = known?.let { (code, name) -> stops.byCode(code) ?: Place(name, 0.0, 0.0, 0, code).takeIf { name.isNotBlank() } }
             // Looked for again and still not found: nothing new.
             if (same && (a == null || a.located == was!!.from?.located && a.name == was.from?.name) && (b == null || b.located == was!!.to?.located)) return@forEachIndexed
             kept[key] = Ticket(key, kind, line, o.optLong("at") / 1000, a, end ?: b, said, fromSaid = from)
@@ -432,6 +447,9 @@ internal class Stops(private val kav: Kav) {
             else l.firstOrNull()?.takeIf { f -> l.all { Geo.metres(f.lat, f.lon, it.lat, it.lon) < 1_000 } }?.place() ?: Place(l.mapTo(HashSet()) { it.name }.singleOrNull() ?: name, 0.0, 0.0, 0)
         return (best?.first?.place() ?: one(a, from)) to (best?.second?.place() ?: one(b, to))
     }
+
+    /** The ministry's stop of that number, where it is and in its town. Null when the timetable doesn't have it. */
+    @Synchronized fun byCode(code: Int): Place? = ask(JSONObject().put("code", code).put("limit", 1))?.firstOrNull { it.code == code }?.place()
 
     /** The stop nearest a place, when it's close; otherwise the place by its town. */
     @Synchronized fun nearest(lat: Double, lon: Double): Place = places.getOrPut("%.4f,%.4f".format(java.util.Locale.US, lat, lon)) {

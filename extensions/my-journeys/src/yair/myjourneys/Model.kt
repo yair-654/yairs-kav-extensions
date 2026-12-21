@@ -23,7 +23,9 @@ internal fun nameless(s: String) = s.trim() in NAMELESS
 private val NAMELESS = setOf("", "Current location", "המיקום הנוכחי", "My location", "המיקום שלי", "Pinned location", "מיקום מסומן")
 
 internal enum class Mode {
-    BUS, TRAIN, LIGHT, OTHER;
+    BUS, TRAIN, LIGHT, OTHER,
+    /** A tremp: a ride in someone's car, which Kav tells as a leg of its own. Never from a route type. */
+    TREMP;
 
     companion object {
         /** By GTFS route type, the basic and the extended ones. */
@@ -36,22 +38,32 @@ internal enum class Mode {
     }
 
     /** Grams of CO2e per passenger-km: the figures Kav uses (UK government, DESNZ, 2026). */
-    val grams get() = when (this) { BUS -> 101.51; TRAIN -> 30.92; LIGHT, OTHER -> 21.21 }
+    val grams get() = when (this) { BUS -> 101.51; TRAIN -> 30.92; LIGHT, OTHER -> 21.21; TREMP -> 0.0 }
+
+    /** Public transport: a tremp isn't, and stays out of lines, kinds of ride, stops, CO2 and the records of rides. */
+    val transit get() = this != TREMP
 }
 
-/** A stop or a place: its name as Kav showed it, where it is, its town's code and, for a stop, its number. */
-internal class Place(val name: String, val lat: Double, val lon: Double, val town: Int, val code: Int = 0) {
+/** The day a time belongs to, as Kav counts it: a day ends at 4 in the morning, so a night out stays with its evening. */
+internal fun dayOf(sec: Long): LocalDate = at(sec - DAY_ENDS_S).toLocalDate()
+internal const val DAY_ENDS_S = 4 * 3600L
+
+/**
+ * A stop or a place: its name as Kav showed it, where it is, its town's code and, for a stop, its number. near: the trip
+ * began or ended a walk away from that stop, at a place with no name of its own: shown as "Near" the stop.
+ */
+internal class Place(val name: String, val lat: Double, val lon: Double, val town: Int, val code: Int = 0, val near: Boolean = false) {
     val located get() = Geo.good(lat, lon)
-    fun plain() = Place(name, lat, lon, town)
-    fun called(n: String) = Place(n, lat, lon, town, code)
-    fun within(t: Int) = Place(name, lat, lon, t, code)
+    fun plain() = Place(name, lat, lon, town, 0, near)
+    fun called(n: String) = Place(n, lat, lon, town, code, near)
+    fun within(t: Int) = Place(name, lat, lon, t, code, near)
     val known get() = name.isNotBlank() || town > 0
 
     fun json(): JSONObject = JSONObject().put("n", name).put("t", town).put("c", code)
-        .apply { if (located) put("la", lat).put("lo", lon) }
+        .apply { if (located) put("la", lat).put("lo", lon); if (near) put("nr", true) }
 
     companion object {
-        fun of(o: JSONObject?): Place? = o?.let { val la = it.optDouble("la", 0.0); val lo = it.optDouble("lo", 0.0); Place(it.optString("n"), la, lo, Towns.kept(it.optInt("t"), la, lo), it.optInt("c")) }
+        fun of(o: JSONObject?): Place? = o?.let { val la = it.optDouble("la", 0.0); val lo = it.optDouble("lo", 0.0); Place(it.optString("n"), la, lo, Towns.kept(it.optInt("t"), la, lo), it.optInt("c"), it.optBoolean("nr")) }
         val NOWHERE = Place("", 0.0, 0.0, 0)
     }
 }
@@ -103,7 +115,7 @@ internal class Trip(
     val to: Place = rides.lastOrNull()?.to.let { if (to.code > 0 && it != null && it.name != to.name) to.plain() else to }
     val metres: Int = rides.sumOf { it.metres }
     /** How many times the rider changed: to the same line again isn't a change. */
-    val changes: Int get() = rides.zipWithNext().count { (a, b) -> a.mode != b.mode || a.line != b.line || a.mode == Mode.TRAIN }
+    val changes: Int get() = rides.filter { it.mode.transit }.zipWithNext().count { (a, b) -> a.mode != b.mode || a.line != b.line || a.mode == Mode.TRAIN }
 
     /** The same trip with each of its places changed. */
     fun map(stop: (Place) -> Place, names: (Ride) -> List<String> = { it.stops }): Trip {
@@ -120,7 +132,8 @@ internal class Trip(
     val waitS: Int get() = rides.sumOf { it.waitS }
     /** Put together afterwards rather than followed as it happened: an estimate. */
     val about: Boolean get() = source != Source.FOLLOWED
-    val day: LocalDate = at(dep).toLocalDate()
+    /** As Kav counts days: a trip before 4 in the morning is the evening before's. */
+    val day: LocalDate = dayOf(dep)
 
     fun json(): JSONObject = JSONObject().put("id", id).put("src", source.name).put("a", from.json()).put("b", to.json())
         .put("d", dep).put("e", arr).put("p", planned).put("w", walkM).put("r", JSONArray(rides.map { it.json() }))

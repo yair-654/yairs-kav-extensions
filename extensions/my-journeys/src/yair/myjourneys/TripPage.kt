@@ -16,7 +16,7 @@ internal class TripPage(look: Look, private val core: Core, private val trip: Tr
         val col = look.column()
         fun add(v: View, gap: Float = 12f) = col.addView(v, LinearLayout.LayoutParams(FILL, WRAP).apply { topMargin = px(gap) })
 
-        add(look.label(t.fullDay(trip.day) + (if (trip.source == Source.SEARCH) "" else " · " + t.iso(t.clock(trip.dep) + "–" + t.clock(trip.arr))), 14f, 400, look.second), 0f)
+        add(look.label(t.tripDate(trip) + (if (trip.source == Source.SEARCH) "" else " · " + t.iso(t.clock(trip.dep) + "–" + t.clock(trip.arr))), 14f, 400, look.second), 0f)
         if (RouteMap.worth(listOf(trip))) {
             val map = RouteMap(look, listOf(trip), streets = true)
             look.tappable(map, null, t.t("Open the map", "פתיחת המפה")) { MapPage(look, listOf(trip), t.trip(trip)) }
@@ -31,7 +31,8 @@ internal class TripPage(look: Look, private val core: Core, private val trip: Tr
         fun fact(value: String, name: String) { if (facts.childCount > 0) facts.addView(look.space()); facts.addView(look.fact(value, name), LinearLayout.LayoutParams(WRAP, WRAP)) }
         if (trip.metres > 0) fact(t.km(trip.metres.toLong()), t.t("distance", "מרחק"))
         if (trip.rideS > 0) fact(t.length(trip.rideS), t.t("on board", "בנסיעה"))
-        if (trip.source == Source.FOLLOWED) fact(t.length(trip.waitS.toLong()), t.t("waiting", "בהמתנה"))
+        // Only when there was waiting: a bus that came at once isn't "0 min waiting".
+        if (trip.source == Source.FOLLOWED && trip.waitS >= 60) fact(t.length(trip.waitS.toLong()), t.t("waiting", "בהמתנה"))
         if (trip.walkM > 0) fact(t.km(trip.walkM.toLong()), t.t("on foot", "ברגל"))
         if (facts.childCount > 0) add(look.card(facts))
 
@@ -80,8 +81,8 @@ internal class TripPage(look: Look, private val core: Core, private val trip: Tr
             mid.addView(Rail(look, color, color, true, r.to.known, false), LinearLayout.LayoutParams(px(20f), FILL))
             val passed = r.stops.drop(1).dropLast(1)
             val info = look.column()
-            val facts = listOfNotNull(if (r.seconds > 0) t.length(r.seconds) else null, if (r.metres > 0) t.km(r.metres.toLong()) else null,
-                if (r.stops.size > 1) t.stops(r.stops.size - 1) else null).joinToString(" · ")
+            val facts = listOfNotNull(if (r.mode == Mode.TREMP) t.mode(r.mode) else null, if (r.seconds > 0) t.length(r.seconds) else null, if (r.metres > 0) t.km(r.metres.toLong()) else null,
+                if (r.mode.transit && r.stops.size > 1) t.stops(r.stops.size - 1) else null).joinToString(" · ")
             val head = look.row()
             head.addView(look.badge(r.line, r.mode))
             head.addView(look.label(facts, 14f, 400, look.second), LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = px(10f) })

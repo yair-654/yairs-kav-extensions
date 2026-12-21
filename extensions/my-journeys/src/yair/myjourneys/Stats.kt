@@ -35,6 +35,8 @@ internal class Stats(val period: Period, all: List<Trip>) {
 
     val trips = all.filter { it.day in period }
     val rides = trips.flatMap { it.rides }
+    /** Public transport only: a tremp counts in the distance and the time on board, never in lines, kinds of ride or stops. */
+    val transit = rides.filter { it.mode.transit }
     val empty get() = trips.isEmpty()
 
     val metres = trips.sumOf { it.metres.toLong() }
@@ -50,15 +52,20 @@ internal class Stats(val period: Period, all: List<Trip>) {
     /** Some of its trips are estimates, put together afterwards. */
     val about = trips.any { it.about }
 
-    val byDay: Map<LocalDate, Long> = trips.groupBy { it.day }.mapValues { (_, l) -> weight(l) }
-    val tripsByDay: Map<LocalDate, Int> = trips.groupingBy { it.day }.eachCount()
+    /** The trips whose day and hour are known: a past search is when it was searched, not when it was taken. */
+    private val dated = trips.filter { it.source != Source.SEARCH }
+    val byDay: Map<LocalDate, Long> = dated.groupBy { it.day }.mapValues { (_, l) -> weight(l) }
+    val tripsByDay: Map<LocalDate, Int> = dated.groupingBy { it.day }.eachCount()
     val activeDays get() = tripsByDay.size
 
-    val metresBy: Map<Mode, Long> = Mode.entries.associateWith { m -> rides.filter { it.mode == m }.sumOf { it.metres.toLong() } }
-    val ridesBy: Map<Mode, Int> = Mode.entries.associateWith { m -> rides.count { it.mode == m } }
+    val metresBy: Map<Mode, Long> = Mode.entries.filter { it.transit }.associateWith { m -> transit.filter { it.mode == m }.sumOf { it.metres.toLong() } }
+    val ridesBy: Map<Mode, Int> = Mode.entries.filter { it.transit }.associateWith { m -> transit.count { it.mode == m } }
 
-    val lines: List<LineCount> = rides.filter { it.line.isNotBlank() && it.mode != Mode.TRAIN }.groupBy { it.line to it.mode }
+    val lines: List<LineCount> = transit.filter { it.line.isNotBlank() && it.mode != Mode.TRAIN }.groupBy { it.line to it.mode }
         .map { (k, l) -> LineCount(k.first, k.second, l.size, if (l.all { it.metres > 0 }) l.sumOf { it.metres } else 0) }.sortedWith(compareByDescending<LineCount> { it.times }.thenByDescending { it.metres })
+
+    /** The line ridden most, or two that tie, when it was ridden more than once. None when three or more tie. */
+    val topLines: List<LineCount> = top(lines.map { it to it.times }).takeIf { it.isNotEmpty() && it[0].times >= 2 }.orEmpty()
 
     /** Where trips ended, places close together as one, under the name used most. */
     val destinations: List<PlaceCount> = clusters(trips.map { it.to })
@@ -66,7 +73,7 @@ internal class Stats(val period: Period, all: List<Trip>) {
     /** Stops got on and off at; changing at a stop counts it once. */
     val stops: List<PlaceCount> = trips.flatMap { t ->
         val out = ArrayList<Place>()
-        for (r in t.rides) for (p in listOf(r.from, r.to)) if (p.name.isNotBlank() && out.lastOrNull()?.name != p.name) out.add(p)
+        for (r in t.rides) if (r.mode.transit) for (p in listOf(r.from, r.to)) if (p.name.isNotBlank() && out.lastOrNull()?.name != p.name) out.add(p)
         out
     }.groupBy { Triple(it.name, it.town, Towns.station(it.code)) }.map { (k, l) -> PlaceCount(k.first, k.second, l.size, k.third) }.sortedByDescending { it.times }
 
@@ -80,19 +87,34 @@ internal class Stats(val period: Period, all: List<Trip>) {
     }
     val newTowns get() = towns.filter { it.new }
 
-    /** Trips by day of week (0 Sunday) and hour. A trip before 4 in the morning belongs to the evening before it. */
-    val rhythm: Array<IntArray> = Array(7) { IntArray(24) }.also { g -> for (t in trips) g[at(t.dep - 4 * 3600).dayOfWeek.value % 7][at(t.dep).hour]++ }
+    /** Trips by day of week (0 Sunday) and hour. A trip before 4 in the morning belongs to the evening before it, as in Kav. */
+    val rhythm: Array<IntArray> = Array(7) { IntArray(24) }.also { g -> for (t in dated) g[t.day.dayOfWeek.value % 7][at(t.dep).hour]++ }
     val weekday: IntArray = IntArray(7) { rhythm[it].sum() }
-    val hours: IntArray = IntArray(24) { h -> rhythm.sumOf { it[h] } }
-    val topWeekday: Int? = weekday.indices.maxByOrNull { weekday[it] }?.takeIf { weekday[it] > 0 }
+    /** The days of the week with the most trips: one, or two that tie. None when three or more tie, so none stands out. */
+    val topWeekdays: List<Int> = top(weekday.indices.map { it to weekday[it] })
+    val topWeekday: Int? = topWeekdays.singleOrNull()
 
-    val longest: Ride? = rides.filter { it.metres > 0 }.maxByOrNull { it.metres }
+    /**
+     * The two hours most of a day of the week's trips set out in, as the hour they begin: only when at least two of them,
+     * and at least half, did. Its own trips alone: another day's hours say nothing about it.
+     */
+    fun peak(day: Int): Int? {
+        val h = rhythm.getOrNull(day) ?: return null
+        val all = h.sum()
+        // The day as Kav counts it, from 4 in the morning to 4 the next.
+        val best = (0 until 24).map { s -> (s + 4) % 24 }.filter { it != 3 }.maxByOrNull { s -> h[s] + h[(s + 1) % 24] } ?: return null
+        val n = h[best] + h[(best + 1) % 24]
+        return best.takeIf { n >= 2 && n * 2 >= all }
+    }
+
+    val longest: Ride? = transit.filter { it.metres > 0 }.maxByOrNull { it.metres }
     /** By time. An old ride's can be worked out from its distance, and then the record says it's an estimate. */
-    val longestTime: Ride? = rides.filter { it.seconds >= 60 }.maxByOrNull { it.seconds }
+    val longestTime: Ride? = transit.filter { it.seconds >= 60 }.maxByOrNull { it.seconds }
     /** A whole trip, with its changes and waits, by time, when there's a time for each of its rides. */
     val longestTrip: Trip? = trips.filter { x -> x.rides.isNotEmpty() && x.rides.all { it.seconds > 0 } && x.seconds in 60L..86_400L }.maxByOrNull { it.seconds }
-    val longestWait: Ride? = rides.maxByOrNull { it.waitS }?.takeIf { it.waitS >= 120 }
-    val busiest: LocalDate? = tripsByDay.entries.sortedByDescending { byDay[it.key] ?: 0 }.maxByOrNull { it.value }?.key
+    val longestWait: Ride? = transit.maxByOrNull { it.waitS }?.takeIf { it.waitS >= 120 }
+    /** The day with the most trips, when one day has more than any other. */
+    val busiest: LocalDate? = top(tripsByDay.entries.map { it.key to it.value }).singleOrNull()
     val furthest: LocalDate? = byDay.maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
     val earliest: Trip? = trips.filter { it.source != Source.SEARCH && at(it.dep).hour >= 4 }.minByOrNull { at(it.dep).toLocalTime() }
 
@@ -115,7 +137,7 @@ internal class Stats(val period: Period, all: List<Trip>) {
     val onTime: Int? = late.takeIf { it.size >= 3 }?.let { l -> (l.count { it <= 5 } * 100.0 / l.size).roundToInt() }
 
     /** CO2e less than the same distance by taxi, the car Kav's own figures have (148.61 g a km), in grams. */
-    val savedG: Long = if (!measured) 0 else rides.sumOf { it.metres / 1000.0 * (TAXI_G - it.mode.grams) }.toLong()
+    val savedG: Long = if (!measured) 0 else transit.sumOf { it.metres / 1000.0 * (TAXI_G - it.mode.grams) }.toLong()
 
     private fun clusters(l: List<Place>): List<PlaceCount> {
         class C(val p: Place) { val all = arrayListOf(p) }
@@ -128,7 +150,16 @@ internal class Stats(val period: Period, all: List<Trip>) {
         return out.map { c -> c.all.groupBy { it.name }.maxByOrNull { it.value.size }!!.let { (n, l) -> PlaceCount(n, c.p.town, c.all.size, l.any { Towns.station(it.code) }) } }.sortedByDescending { it.times }
     }
 
-    companion object { const val TAXI_G = 148.61 }
+    companion object {
+        const val TAXI_G = 148.61
+
+        /** What has the most, when one or two have it: three or more tied say nothing. Nothing for none. */
+        fun <T> top(l: List<Pair<T, Int>>): List<T> {
+            val most = l.maxOfOrNull { it.second } ?: return emptyList()
+            if (most <= 0) return emptyList()
+            return l.filter { it.second == most }.map { it.first }.takeIf { it.size <= 2 }.orEmpty()
+        }
+    }
 }
 
 /** The marks on the way: how many of something, and which are reached. */

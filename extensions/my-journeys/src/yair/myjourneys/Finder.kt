@@ -49,10 +49,10 @@ internal class Finder(private val kav: Kav, private val store: Store, private va
         // Many towns have a stop of the same name: each of them may be it.
         val froms = if (t.from!!.located) listOf(t.from) else stops.all(t.from.name)
         if (froms.isEmpty()) return settle(t, null, null)
-        val rides = store.followed().flatMap { it.rides }
+        val rides = store.followed().flatMap { it.rides }.filter { it.mode.transit }
         val boardings = (all.mapNotNull { x -> x.from?.takeIf { it.located && x.kind != "TRAIN_OUT" && x.key != t.key }?.let { On(x.at, it) } } + rides.filter { it.from.located }.map { On(it.dep, it.from) }).sortedBy { it.at }
         val next = boardings.firstOrNull { it.at > t.at + 4 * 60 }
-        val sameDay = next != null && at(next.at - 4 * 3600).toLocalDate() == at(t.at - 4 * 3600).toLocalDate()
+        val sameDay = next != null && dayOf(next.at) == dayOf(t.at)
         val goals = listOfNotNull(
             searched().filter { it.to.located && it.dep in t.at - 45 * 60..t.at + 10 * 60 }.minByOrNull { abs(it.dep - t.at) }?.to,
             if (sameDay) next?.from else null,

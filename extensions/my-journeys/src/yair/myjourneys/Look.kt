@@ -79,6 +79,7 @@ internal class Look(val c: Context, private val ui: KavUi, val t: Texts, private
         Mode.TRAIN -> if (light) 0xFF0F8F7F.toInt() else 0xFF1F9E8F.toInt()
         Mode.LIGHT -> if (light) 0xFFB8690A.toInt() else 0xFFC97F26.toInt()
         Mode.OTHER -> if (light) 0xFF2F74CC.toInt() else 0xFF4C8FE0.toInt()
+        Mode.TREMP -> if (light) 0xFF5A2E44.toInt() else 0xFFF2C4D8.toInt()
     }
 
     fun dp(v: Float) = c.dp(v)
@@ -237,9 +238,9 @@ internal class Icon(c: Context, private val which: Int, private val color: Int) 
     companion object {
         const val BACK = 1; const val NEXT = 2; const val PREV = 3; const val PLAY = 4; const val SHARE = 5; const val CLOSE = 6; const val BUS = 7; const val TRAIN = 8
         const val TRAM = 9; const val FERRY = 10; const val WALK = 11; const val PIN = 12; const val HISTORY = 13; const val CHECK = 14; const val TRASH = 15
-        const val CLOCK = 16; const val ROAD = 17; const val TOWN = 18; const val STAR = 19; const val LEAF = 20; const val FILE = 21; const val TICKET = 22; const val SEARCH = 23; const val MAP = 24; const val DOWN = 25; const val SOUND = 26; const val MUTE = 27; const val TROPHY = 28
+        const val CLOCK = 16; const val ROAD = 17; const val TOWN = 18; const val STAR = 19; const val LEAF = 20; const val FILE = 21; const val TICKET = 22; const val SEARCH = 23; const val MAP = 24; const val DOWN = 25; const val SOUND = 26; const val MUTE = 27; const val TROPHY = 28; const val CAR = 29
 
-        fun of(m: Mode) = when (m) { Mode.BUS -> BUS; Mode.TRAIN -> TRAIN; Mode.LIGHT -> TRAM; Mode.OTHER -> FERRY }
+        fun of(m: Mode) = when (m) { Mode.BUS -> BUS; Mode.TRAIN -> TRAIN; Mode.LIGHT -> TRAM; Mode.OTHER -> FERRY; Mode.TREMP -> CAR }
 
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
         private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -280,6 +281,8 @@ internal class Icon(c: Context, private val which: Int, private val color: Int) 
                 SOUND -> { l(4f, 9.5f, 7.5f, 9.5f, 12f, 5f, 12f, 19f, 7.5f, 14.5f, 4f, 14.5f, 4f, 9.5f); c.drawArc(RectF(11.5f, 8f, 17.5f, 16f), -60f, 120f, false, line); c.drawArc(RectF(10f, 4.5f, 21.5f, 19.5f), -58f, 116f, false, line) }
                 MUTE -> { l(4f, 9.5f, 7.5f, 9.5f, 12f, 5f, 12f, 19f, 7.5f, 14.5f, 4f, 14.5f, 4f, 9.5f); l(16f, 9.5f, 21f, 14.5f); l(21f, 9.5f, 16f, 14.5f) }
                 TROPHY -> { l(7.5f, 4f, 16.5f, 4f, 16.5f, 10f); c.drawArc(RectF(7.5f, 5.5f, 16.5f, 14.5f), 0f, 180f, false, line); l(7.5f, 10f, 7.5f, 4f); l(12f, 14.5f, 12f, 19.5f); l(8f, 20f, 16f, 20f); c.drawArc(RectF(3.5f, 5f, 11f, 11.5f), 110f, 160f, false, line); c.drawArc(RectF(13f, 5f, 20.5f, 11.5f), -90f, 160f, false, line) }
+                // A car from the side: its body, cabin, window line and two wheels.
+                CAR -> { l(3.5f, 16.5f, 3.5f, 12.5f, 6f, 11.5f, 8.5f, 7.5f, 15.5f, 7.5f, 18.5f, 11.5f, 20.5f, 12.5f, 20.5f, 16.5f); l(5.5f, 11.5f, 18.5f, 11.5f); l(12f, 7.5f, 12f, 11.5f); c.drawCircle(7.5f, 17f, 2f, line); c.drawCircle(16.5f, 17f, 2f, line); l(3.5f, 16.5f, 5.5f, 16.5f); l(9.5f, 16.5f, 14.5f, 16.5f); l(18.5f, 16.5f, 20.5f, 16.5f) }
                 MAP -> { l(3.5f, 6f, 9f, 3.5f, 15f, 6f, 20.5f, 3.5f, 20.5f, 18f, 15f, 20.5f, 9f, 18f, 3.5f, 20.5f, 3.5f, 6f); l(9f, 3.5f, 9f, 18f); l(15f, 6f, 15f, 20.5f) }
             }
             c.restore()

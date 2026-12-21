@@ -134,11 +134,12 @@ internal object Recap {
         val early = of(known.count { at(it.dep).hour in 4..6 }, known.size)
         val late = of(known.count { at(it.dep).hour.let { h -> h >= 21 || h < 4 } }, known.size)
         // By rides, as the lines and the bars count them: one long train ride doesn't make a train fan.
-        val rail = of(s.ridesBy[Mode.TRAIN] ?: 0, s.rides.size)
-        val tram = of(s.ridesBy[Mode.LIGHT] ?: 0, s.rides.size)
-        val top = s.lines.firstOrNull()
-        val loyal = if (s.rides.size >= 5) of(top?.times ?: 0, s.rides.size) else 0.0
-        val changed = s.trips.filter { it.rides.isNotEmpty() }.let { l -> of(l.count { it.changes > 0 }, l.size) }
+        // Public transport only: a tremp is no kind of ride and no line.
+        val rail = of(s.ridesBy[Mode.TRAIN] ?: 0, s.transit.size)
+        val tram = of(s.ridesBy[Mode.LIGHT] ?: 0, s.transit.size)
+        val top = s.topLines.singleOrNull()
+        val loyal = if (s.transit.size >= 5) of(top?.times ?: 0, s.transit.size) else 0.0
+        val changed = s.trips.filter { x -> x.rides.count { it.mode.transit } > 0 }.let { l -> of(l.count { it.changes > 0 }, l.size) }
         fun pct(x: Double) = "${(x * 100).roundToInt()}%"
         class Fit(val have: Double, val need: Double, val most: Double, val who: Triple<String, String, Int>) { /** How far past what it takes: 0 just there, 1 all the way. */ val by = (have - need) / (most - need) }
         return listOf(
@@ -221,7 +222,7 @@ internal object Recap {
 
         // The map
         if (!map.empty) out += Slide("map", 0xFF0D1524.toInt(), 0xFFF2F6FF.toInt(), t.t("Your map: ${t.towns(s.towns.size)}", "המפה שלכם: ${t.towns(s.towns.size)}"), 7f, 3.8f) {
-            val colors = RouteDrawing.Colors(0xFF0D1524.toInt(), 0xFF15304D.toInt(), 0xFF22466B.toInt(), { m -> when (m) { Mode.BUS -> LILAC; Mode.TRAIN -> MINT; Mode.LIGHT -> SUN; Mode.OTHER -> CORAL } }, 0xFFF2F6FF.toInt(), 0xFF0D1524.toInt())
+            val colors = RouteDrawing.Colors(0xFF0D1524.toInt(), 0xFF15304D.toInt(), 0xFF22466B.toInt(), { m -> when (m) { Mode.BUS -> LILAC; Mode.TRAIN -> MINT; Mode.LIGHT -> SUN; Mode.OTHER -> CORAL; Mode.TREMP -> 0xFFF2C4D8.toInt() } }, 0xFFF2F6FF.toInt(), 0xFF0D1524.toInt())
             val area = RectF(0f, 0f, 360f, high)
             map.draw(c, area, map.fit(RectF(0f, high * .24f, 360f, high * .88f), 34f), 1f, colors, (this.t / 3.6f).coerceIn(0f, 1f), names = 8)
             paint.style = Paint.Style.FILL
@@ -230,19 +231,30 @@ internal object Recap {
             come(0f) { words(t.t("You drew this", "את זה אתם ציירתם"), 28f, high * .125f, 34f, 0xFFF2F6FF.toInt(), 800) }
         }
 
-        // The line
-        s.lines.firstOrNull()?.let { top ->
-            out += Slide("line", SUN, 0xFF2A1E00.toInt(), t.t("Your line: ${top.line}, ${t.times(top.times)}", "הקו שלכם: ${top.line}, ${t.times(top.times)}")) {
+        // The line: one ridden most, or two that tie. With three or more tied, or none ridden twice, there's no line of yours.
+        val tops = s.topLines
+        if (tops.isNotEmpty()) {
+            val two = tops.size == 2
+            val say = if (two) t.t("Your lines: ${tops[0].line} and ${tops[1].line}, ${t.times(tops[0].times)} each", "הקווים שלכם: ${tops[0].line} ו-${tops[1].line}, ${t.times(tops[0].times)} כל אחד")
+                else t.t("Your line: ${tops[0].line}, ${t.times(tops[0].times)}", "הקו שלכם: ${tops[0].line}, ${t.times(tops[0].times)}")
+            out += Slide("line", SUN, 0xFF2A1E00.toInt(), say) {
                 val ink = 0xFF2A1E00.toInt()
                 route(SUN2, 46f, on(.1f, 1.8f), 400f, high * .30f, 330f, high * .30f, 300f, high * .33f + 20f, 300f, high + 60)
                 route(SUN3, 46f, on(.25f, 1.8f), 400f, high * .30f - 54, 300f, high * .30f - 54, 246f, high * .33f, 246f, high + 60)
-                come(0f) { words(t.t("Your line was", "הקו שלכם היה"), 28f, high * .15f, 26f, ink, 700) }
+                come(0f) { words(if (two) t.t("Your lines were", "הקווים שלכם היו") else t.t("Your line was", "הקו שלכם היה"), 28f, high * .15f, 26f, ink, 700) }
                 come(.2f) {
-                    plate(top.line, top.mode, 28f, high * .15f + 50f, 124f, ink, SUN, 290f)
-                    val y = words(t.t("You got on it ${t.times(top.times)}", "עליתם עליו ${t.times(top.times)}"), 28f, high * .15f + 192f, 25f, ink, 800)
-                    if (top.metres > 0) words(t.km(top.metres.toLong()) + t.t(" together", " ביחד"), 28f, y + 4f, 18f, ink.alpha(.8f), 600)
+                    if (two) {
+                        val w = plate(tops[0].line, tops[0].mode, 28f, high * .15f + 50f, 96f, ink, SUN, 140f)
+                        plate(tops[1].line, tops[1].mode, 28f + w + 16f, high * .15f + 50f, 96f, ink, SUN, 140f)
+                        words(t.t("You got on each ${t.times(tops[0].times)}", "עליתם על כל אחד ${t.times(tops[0].times)}"), 28f, high * .15f + 168f, 25f, ink, 800)
+                    } else {
+                        val top = tops[0]
+                        plate(top.line, top.mode, 28f, high * .15f + 50f, 124f, ink, SUN, 290f)
+                        val y = words(t.t("You got on it ${t.times(top.times)}", "עליתם עליו ${t.times(top.times)}"), 28f, high * .15f + 192f, 25f, ink, 800)
+                        if (top.metres > 0) words(t.km(top.metres.toLong()) + t.t(" together", " ביחד"), 28f, y + 4f, 18f, ink.alpha(.8f), 600)
+                    }
                 }
-                s.lines.drop(1).take(3).forEachIndexed { i, l -> come(1f + i * .18f) {
+                s.lines.drop(tops.size).take(3).forEachIndexed { i, l -> come(1f + i * .18f) {
                     val y = high * .15f + 300f + i * 52f
                     val w = plate(l.line, l.mode, 28f, y, 40f, ink.alpha(.14f), ink, 110f)
                     line(t.times(l.times), 28f + w + 14f, y + 27f, 18f, ink, 700)
@@ -267,23 +279,35 @@ internal object Recap {
             } }
         }
 
-        // When
-        val day = s.topWeekday
-        val peak = s.hours.indices.maxByOrNull { h -> s.hours[h] + s.hours[(h + 1) % 24] }
-        if (day != null && s.trips.size >= 5 && s.activeDays >= 3) out += Slide("when", DEEP, 0xFFF2F4FF.toInt(), t.t("Most trips on ${t.weekday(day)}", "הכי הרבה נסיעות ב${t.weekday(day)}")) {
+        // When: the day with the most trips, or two that tie; with three or more tied, the week as it was, none picked out.
+        val days = s.topWeekdays
+        val day = days.singleOrNull()
+        // The hours only of that day's own trips, when most of them fall in two hours.
+        val peak = day?.let { s.peak(it) }
+        if (s.trips.size >= 5 && s.activeDays >= 3) out += Slide("when", DEEP, 0xFFF2F4FF.toInt(), when (days.size) {
+            1 -> t.t("Most trips on ${t.weekday(days[0])}", "הכי הרבה נסיעות ב${t.weekday(days[0])}")
+            2 -> t.t("Most trips on ${t.weekday(days[0])} and ${t.weekday(days[1])}", "הכי הרבה נסיעות ב${t.weekday(days[0])} וב${t.weekday(days[1])}")
+            else -> t.t("Trips spread across the week", "נסיעות לאורך כל השבוע")
+        }) {
             val ink = 0xFFF2F4FF.toInt()
             var under = 0f
-            come(0f) { under = words(if (day == 6) t.t("Saturday is your day", "שבת הוא היום שלכם") else t.t("${t.weekday(day)} is your day", "${t.weekday(day)} הוא היום שלכם"), 28f, high * .14f, 42f, ink, 800, lines = 3) }
-            if (peak != null && s.trips.any { it.source != Source.SEARCH }) come(.5f) { words(t.t("and mostly between ${t.hour(peak)} and ${t.hour(peak + 2)}", "ובעיקר בין ${t.hour(peak)} ל-${t.hour(peak + 2)}"), 28f, under + 10f, 20f, ink.alpha(.8f), 600) }
+            val head = when (days.size) {
+                1 -> if (day == 6) t.t("Saturday is your day", "שבת הוא היום שלכם") else t.t("${t.weekday(days[0])} is your day", "${t.weekday(days[0])} הוא היום שלכם")
+                2 -> t.t("${t.weekday(days[0])} and ${t.weekday(days[1])} are your days", "${t.weekday(days[0])} ו${t.weekday(days[1])} הם הימים שלכם")
+                else -> t.t("Spread across the week", "לאורך כל השבוע")
+            }
+            come(0f) { under = words(head, 28f, high * .14f, 42f, ink, 800, lines = 3) }
+            if (peak != null) come(.5f) { words(t.t("and mostly between ${t.hour(peak)} and ${t.hour(peak + 2)}", "ובעיקר בין ${t.hour(peak)} ל-${t.hour(peak + 2)}"), 28f, under + 10f, 20f, ink.alpha(.8f), 600) }
             val base = high * .83f; val room = high * .34f
             val most = s.weekday.max().coerceAtLeast(1)
             for (i in 0..6) {
                 val cx = 28f + 304f / 7 * (i + .5f)
                 val hgt = max(30f, room * s.weekday[i] / most)
                 val g = on(.2f + i * .07f, .9f)
-                block(cx - 17f, base - hgt * g, cx + 17f, base, 17f, if (i == day) SUN else if (s.weekday[i] == 0) DEEP2.alpha(.5f) else DEEP3)
-                if (s.weekday[i] > 0 && g > .8f) line("${s.weekday[i]}", cx, base - hgt + 22f, 14f, if (i == day) 0xFF2A1E00.toInt() else ink, 800, 34f, Paint.Align.CENTER)
-                line(t.weekdayShort(i), cx, base + 24f, 13f, ink.alpha(if (i == day) 1f else .7f), 700, 40f, Paint.Align.CENTER, 0f)
+                val lit = i in days
+                block(cx - 17f, base - hgt * g, cx + 17f, base, 17f, if (lit) SUN else if (s.weekday[i] == 0) DEEP2.alpha(.5f) else DEEP3)
+                if (s.weekday[i] > 0 && g > .8f) line("${s.weekday[i]}", cx, base - hgt + 22f, 14f, if (lit) 0xFF2A1E00.toInt() else ink, 800, 34f, Paint.Align.CENTER)
+                line(t.weekdayShort(i), cx, base + 24f, 13f, ink.alpha(if (lit) 1f else .7f), 700, 40f, Paint.Align.CENTER, 0f)
             }
         }
 
@@ -314,16 +338,24 @@ internal object Recap {
         }
         if (s.period.kind == Period.Kind.YEAR) {
             val by = LongArray(12).also { for ((d, m) in s.byDay) it[d.monthValue - 1] += m }
-            val best = by.indices.maxByOrNull { by[it] } ?: 0
-            if (by.count { it > 0 } >= 2) out += Slide("months", 0xFFF6E9E1.toInt(), NIGHT, t.t("${t.month(LocalDate.of(2026, best + 1, 1))} was your biggest month", "${t.month(LocalDate.of(2026, best + 1, 1))} היה החודש הגדול שלכם")) {
-                come(0f) { words(t.t("${t.month(LocalDate.of(2026, best + 1, 1))} was your biggest month", "${t.month(LocalDate.of(2026, best + 1, 1))} היה החודש הגדול שלכם"), 28f, high * .13f, 34f, NIGHT, 800, lines = 3) }
+            val most = by.max()
+            // The biggest month, or two that tie; three or more tied pick none out.
+            val bests = by.indices.filter { most > 0 && by[it] == most }.takeIf { it.size <= 2 }.orEmpty()
+            fun m(i: Int) = t.month(LocalDate.of(2026, i + 1, 1))
+            val head = when (bests.size) {
+                1 -> t.t("${m(bests[0])} was your biggest month", "${m(bests[0])} היה החודש הגדול שלכם")
+                2 -> t.t("${m(bests[0])} and ${m(bests[1])} were your biggest months", "${m(bests[0])} ו${m(bests[1])} היו החודשים הגדולים שלכם")
+                else -> t.t("Your year, month by month", "השנה שלכם, חודש אחר חודש")
+            }
+            if (by.count { it > 0 } >= 2) out += Slide("months", 0xFFF6E9E1.toInt(), NIGHT, head) {
+                come(0f) { words(head, 28f, high * .13f, 34f, NIGHT, 800, lines = 3) }
                 val from = high * .35f; val step = (high * .84f - from) / 12
                 for (i in 0..11) {
                     val y = from + i * step; val g = on(.2f + i * .06f, .9f)
-                    line(t.shortMonth(LocalDate.of(2026, i + 1, 1)), 28f, y + step * .62f, 14f, NIGHT.alpha(if (i == best) 1f else .65f), 700, 46f, tight = 0f)
+                    line(t.shortMonth(LocalDate.of(2026, i + 1, 1)), 28f, y + step * .62f, 14f, NIGHT.alpha(if (i in bests) 1f else .65f), 700, 46f, tight = 0f)
                     if (by[i] > 0) {
-                        val long = max(step * .74f, 190f * by[i] / by[best] * g)
-                        block(80f, y + step * .13f, 80f + long, y + step * .87f, step * .37f, if (i == best) CORAL else LILAC)
+                        val long = max(step * .74f, 190f * by[i] / most * g)
+                        block(80f, y + step * .13f, 80f + long, y + step * .87f, step * .37f, if (i in bests) CORAL else LILAC)
                         if (g > .8f) line(if (s.measured) t.km(by[i]) else t.num(by[i]), 80f + long + 8f, y + step * .62f, 13f, NIGHT.alpha(.8f), 700, 76f, tight = 0f)
                     } else block(80f, y + step * .42f, 88f, y + step * .58f, step * .08f, NIGHT.alpha(.18f))
                 }
@@ -344,11 +376,11 @@ internal object Recap {
         }
 
         // The records
-        fun what(r: Ride) = t.ride(r) + " · " + t.shortDay(at(r.dep).toLocalDate())
+        fun what(r: Ride) = t.ride(r) + " · " + t.shortDay(dayOf(r.dep))
         val records = listOfNotNull(
             s.longest?.let { Triple(t.km(it.metres.toLong()), t.t("longest ride", "הנסיעה הארוכה ביותר"), what(it)) },
             s.longestTime?.let { Triple(t.length(it.seconds), t.t("longest ride by time", "הנסיעה הארוכה ביותר בזמן"), what(it) + t.guess(it.guessed)) },
-            s.longestTrip?.takeIf { x -> x.rides.size > 1 || x.rides[0] !== s.longestTime }?.let { Triple(t.length(it.seconds), t.t("longest trip", "הנסיעה הארוכה ביותר כולל החלפות"), (if (it.rides.size > 1 && !t.he) "with changes · " else "") + t.shortDay(it.day) + t.guess(it.guessed)) },
+            s.longestTrip?.takeIf { x -> x.rides.size > 1 || x.rides[0] !== s.longestTime }?.let { Triple(t.length(it.seconds), t.t("longest trip", "הנסיעה הארוכה ביותר כולל החלפות"), (if (it.rides.size > 1 && !t.he) "with changes · " else "") + t.beganShort(it) + t.guess(it.guessed)) },
             s.busiest?.takeIf { (s.tripsByDay[it] ?: 0) > 1 }?.let { Triple(t.trips(s.tripsByDay[it]!!), t.t("busiest day", "היום העמוס ביותר"), t.shortDay(it)) },
             s.earliest?.let { Triple(t.clock(it.dep), t.t("earliest start", "היציאה המוקדמת ביותר"), t.shortDay(it.day)) },
             s.latest?.let { Triple(t.clock(it.dep), t.t("latest start", "היציאה המאוחרת ביותר"), t.beganShort(it)) },
@@ -414,7 +446,7 @@ internal object Recap {
             val area = RectF(34f, mapTop, 326f, mapEnd)
             c.clipPath(Path().apply { addRoundRect(area, 18f, 18f, Path.Direction.CW) })
             if (!map.empty) map.draw(c, area, map.fit(area, 20f), 1f, RouteDrawing.Colors(0xFFE9E2F8.toInt(), 0xFFD3DDF0.toInt(), 0xFFBFCDE6.toInt(),
-                { m -> when (m) { Mode.BUS -> 0xFF7A4FE0.toInt(); Mode.TRAIN -> 0xFF0F8F7F.toInt(); Mode.LIGHT -> 0xFFB8690A.toInt(); Mode.OTHER -> 0xFF2F74CC.toInt() } }, NIGHT, PAPER), on(.3f, 1.6f), labelled = false)
+                { m -> when (m) { Mode.BUS -> 0xFF7A4FE0.toInt(); Mode.TRAIN -> 0xFF0F8F7F.toInt(); Mode.LIGHT -> 0xFFB8690A.toInt(); Mode.OTHER -> 0xFF2F74CC.toInt(); Mode.TREMP -> 0xFF5A2E44.toInt() } }, NIGHT, PAPER), on(.3f, 1.6f), labelled = false)
             c.restore()
             line(name, 40f, mapEnd + 42f, 30f, NIGHT, 800, 280f)
             val facts = listOfNotNull(
@@ -430,7 +462,7 @@ internal object Recap {
                 line(f.second, fx, fy + 19f, 14f, NIGHT.alpha(.65f), 600, if (i % 2 == 0) 132f else 114f, tight = 0f)
             }
             paint.style = Paint.Style.FILL; paint.color = NIGHT.alpha(.12f); c.drawRect(40f, foot, 320f, foot + 1f, paint)
-            val top1 = s.lines.firstOrNull()
+            val top1 = s.topLines.singleOrNull()
             if (top1 != null) {
                 val w = plate(top1.line, top1.mode, 40f, foot + 18f, 34f, NIGHT, PAPER, 90f)
                 line(t.t("my line, ${t.times(top1.times)}", "הקו שלי, ${t.times(top1.times)}"), 40f + w + 12f, foot + 41f, 16f, NIGHT, 700, 280f - w - 12f, tight = 0f)

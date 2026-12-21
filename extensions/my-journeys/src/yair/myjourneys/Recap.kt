@@ -181,7 +181,7 @@ internal object Recap {
         }
 
         // How far
-        if (s.metres >= 1000) out += Slide("far", LILAC, NIGHT, "${t.km(s.metres)}. ${t.like(s.metres).orEmpty()}") {
+        if (s.metres >= 1000) out += Slide("far", LILAC, NIGHT, "${t.km(s.metres)}. ${Compare.like(t, s).orEmpty()}") {
             val p = on(.2f, 2.2f)
             route(LILAC3, 40f, p, -30f, high * .80f, 120f, high * .80f, 210f, high * .80f - 90, 400f, high * .80f - 90)
             route(LILAC2, 40f, p, -30f, high * .80f + 48, 140f, high * .80f + 48, 230f, high * .80f - 42, 400f, high * .80f - 42)
@@ -192,7 +192,7 @@ internal object Recap {
                 line(t.t("kilometers", "קילומטרים"), 28f, high * .17f + 138f + size * .42f, 30f, NIGHT, 700)
             }
             var under = high * .17f + 226f
-            t.like(s.metres)?.let { l -> come(1.2f) { under = words(l, 28f, under, 21f, NIGHT.alpha(.85f), 600) + 8f } }
+            Compare.like(t, s)?.let { l -> come(1.2f) { under = words(l, 28f, under, 21f, NIGHT.alpha(.85f), 600) + 8f } }
             if (s.about) come(1.4f) { line(t.estimates, 28f, under + 16f, 15f, NIGHT.alpha(.7f), 600, tight = 0f) }
         }
 
@@ -312,10 +312,10 @@ internal object Recap {
         }
 
         // The month as its days, or the year as its months
-        if (s.period.kind == Period.Kind.MONTH && s.activeDays >= 3) out += Slide("days", 0xFFF6E9E1.toInt(), NIGHT, t.t("Out on ${t.days(s.activeDays)}", "${t.days(s.activeDays)} בדרכים")) {
+        if (s.period.kind == Period.Kind.MONTH && s.activeDays >= 3) out += Slide("days", 0xFFF6E9E1.toInt(), NIGHT, t.t("${t.days(s.activeDays)} with trips", "${t.days(s.activeDays)} עם נסיעות")) {
             var under = 0f
-            come(0f) { under = words(t.t("Out on ${t.days(s.activeDays)}", "${t.days(s.activeDays)} בדרכים"), 28f, high * .14f, 42f, NIGHT, 800, lines = 2) }
-            if (s.streak > 2) come(.4f) { words(t.t("${t.days(s.streak)} of them in a row", "${t.days(s.streak)} מהם ברצף"), 28f, under + 6f, 20f, NIGHT.alpha(.75f), 600) }
+            come(0f) { under = words(t.t("${t.days(s.activeDays)} with trips", "${t.days(s.activeDays)} עם נסיעות"), 28f, high * .14f, 42f, NIGHT, 800, lines = 2) }
+            if (s.streak > 2) come(.4f) { words(if (s.streak >= s.activeDays) t.t("All ${t.num(s.streak)} in a row", "כולם ברצף") else t.t("${t.num(s.streak)} of them in a row", "${t.num(s.streak)} מהם ברצף"), 28f, under + 6f, 20f, NIGHT.alpha(.75f), 600) }
             val most = (s.byDay.values.maxOrNull() ?: 1L).coerceAtLeast(1)
             val shift = s.period.start.dayOfWeek.value % 7
             val from = high * .36f; val cell = 304f / 7
@@ -382,6 +382,7 @@ internal object Recap {
             s.longestTime?.let { Triple(t.length(it.seconds), t.t("longest ride by time", "הנסיעה הארוכה ביותר בזמן"), what(it) + t.guess(it.guessed)) },
             s.longestTrip?.takeIf { x -> x.rides.size > 1 || x.rides[0] !== s.longestTime }?.let { Triple(t.length(it.seconds), t.t("longest trip", "הנסיעה הארוכה ביותר כולל החלפות"), (if (it.rides.size > 1 && !t.he) "with changes · " else "") + t.beganShort(it) + t.guess(it.guessed)) },
             s.busiest?.takeIf { (s.tripsByDay[it] ?: 0) > 1 }?.let { Triple(t.trips(s.tripsByDay[it]!!), t.t("busiest day", "היום העמוס ביותר"), t.shortDay(it)) },
+            if (s.streak >= 5) Triple(t.num(s.streak), t.t("days in a row", "ימים ברצף"), s.streakEnd?.let { e -> t.t("until ${t.shortDay(e)}", "עד ${t.shortDay(e)}") } ?: "") else null,
             s.earliest?.let { Triple(t.clock(it.dep), t.t("earliest start", "היציאה המוקדמת ביותר"), t.shortDay(it.day)) },
             s.latest?.let { Triple(t.clock(it.dep), t.t("latest start", "היציאה המאוחרת ביותר"), t.beganShort(it)) },
             s.longestWait?.let { Triple(t.length(it.waitS.toLong()), t.t("longest wait", "ההמתנה הארוכה ביותר"), what(it)) },

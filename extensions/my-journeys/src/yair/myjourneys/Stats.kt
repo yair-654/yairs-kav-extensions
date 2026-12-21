@@ -96,15 +96,18 @@ internal class Stats(val period: Period, all: List<Trip>) {
 
     /**
      * The two hours most of a day of the week's trips set out in, as the hour they begin: only when at least two of them,
-     * and at least half, did. Its own trips alone: another day's hours say nothing about it.
+     * and more than half, did. Its own trips alone: another day's hours say nothing about it.
      */
     fun peak(day: Int): Int? {
         val h = rhythm.getOrNull(day) ?: return null
         val all = h.sum()
         // The day as Kav counts it, from 4 in the morning to 4 the next.
-        val best = (0 until 24).map { s -> (s + 4) % 24 }.filter { it != 3 }.maxByOrNull { s -> h[s] + h[(s + 1) % 24] } ?: return null
-        val n = h[best] + h[(best + 1) % 24]
-        return best.takeIf { n >= 2 && n * 2 >= all }
+        val starts = (0 until 24).map { s -> (s + 4) % 24 }.filter { it != 3 }
+        fun n(s: Int) = h[s] + h[(s + 1) % 24]
+        val best = starts.maxByOrNull { n(it) } ?: return null
+        val most = n(best)
+        // More than half: no two other hours apart from these can have as many (two that overlap them say much the same).
+        return best.takeIf { most >= 2 && most * 2 > all }
     }
 
     val longest: Ride? = transit.filter { it.metres > 0 }.maxByOrNull { it.metres }

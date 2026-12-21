@@ -55,6 +55,8 @@ internal class Recorder(
             .put("start", end(trip, first = true)?.json())
         t.put("key", key)
         tail(trip)?.let { t.put("tail", it) }
+        // How long the plan gives to walk to the first stop: from the route as first told, not a new one from the way.
+        if (!t.has("lead")) lead(trip)?.let { t.put("lead", it) }
         t.put("to", e.optString("to")).put("seen", now).put("eta", e.optLong("eta"))
         end(trip, first = false)?.let { t.put("end", it.json()) }
         // The streets the trip begins and ends on, for an end with no name and no stop near it.
@@ -344,6 +346,15 @@ internal class Recorder(
         return (trip.optLong("arr") - last.optLong("arr")).takeIf { trip.has("arr") && last.optLong("arr") > 0 && it >= 0 }
     }
 
+    /** How long the plan gives to walk from the start to the first stop, in seconds. Null for a trip that starts another way. */
+    private fun lead(trip: JSONObject): Long? {
+        val legs = trip.optJSONArray("legs") ?: return null
+        val all = (0 until legs.length()).map { legs.getJSONObject(it) }
+        val first = all.indexOfFirst { it.optString("kind") != "walk" }.takeIf { it >= 0 } ?: return null
+        if (all[first].optString("kind") !in RIDES + "wait") return null
+        return all.take(first).sumOf { (it.optLong("arr") - it.optLong("dep")).coerceAtLeast(0) }.takeIf { it <= 2 * 3600 }
+    }
+
     private fun place(o: JSONObject?): Place? {
         if (o == null) return null
         val lat = o.optDouble("lat", 0.0); val lon = o.optDouble("lon", 0.0)
@@ -420,10 +431,15 @@ internal class Recorder(
         val from = name(t.optString("from"), start, rides.first().from, first = true, street = t.optString("fromStreet"))
         val to = if (partly) end else name(t.optString("to"), end, rides.last().to, first = false, street = t.optString("toStreet"))
         val began = t.optLong("began")
-        // A trip is often started at home long before leaving: it begins with its first walk, not with the tap. With a
-        // tremp first, when the tremp does: waiting for the driver isn't the trip.
+        // A trip is often started at home before leaving: it begins with its first walk, not with the tap. With a tremp
+        // first, when the tremp does: waiting for the driver isn't the trip.
         val first = rides.first()
-        val dep = if (first.mode == Mode.TREMP) first.dep else maxOf(began, first.dep - first.waitS - LEAVE_S).coerceAtMost(first.dep)
+        // Else when the rider left for the first stop: on board, less the wait, less the walk the plan gave; not when Start was tapped.
+        val dep = when {
+            first.mode == Mode.TREMP -> first.dep
+            t.has("lead") -> first.dep - first.waitS - t.optLong("lead")
+            else -> maxOf(began, first.dep - first.waitS - LEAVE_S).coerceAtMost(first.dep)
+        }
         // Arrived on time: by Kav's plan; with a tremp, the tremp isn't judged, and a bus or train after it by its own timetable.
         val planned = when {
             !(arrived && located && !left) -> 0L

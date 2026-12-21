@@ -118,26 +118,6 @@ internal class Texts(val he: Boolean, private val h12: Boolean, val heStops: Boo
         return when { m > 1 -> t("$m min later than planned", "$m דק׳ אחרי המתוכנן"); m < -1 -> t("${abs(m)} min earlier than planned", "${abs(m)} דק׳ לפני המתוכנן"); else -> t("right on time", "בדיוק בזמן") }
     }
 
-    /** What a distance is like, in trips everyone knows, worked out from the map. */
-    fun like(m: Long): String? {
-        fun d(a: DoubleArray, b: DoubleArray) = Geo.metres(a[0], a[1], b[0], b[1])
-        val metula = doubleArrayOf(33.279, 35.579); val eilat = doubleArrayOf(29.557, 34.952)
-        val tlv = doubleArrayOf(32.080, 34.780); val jerusalem = doubleArrayOf(31.778, 35.220)
-        fun times(x: Double) = if (x >= 10) num(x.roundToInt()) else String.format(Locale.US, "%.1f", x).removeSuffix(".0")
-        val abroad = listOf(
-            Triple(doubleArrayOf(40.71, -74.01), "New York", "ניו יורק"), Triple(doubleArrayOf(35.68, 139.69), "Tokyo", "טוקיו"), Triple(doubleArrayOf(13.75, 100.50), "Bangkok", "בנגקוק"),
-            Triple(doubleArrayOf(51.51, -.13), "London", "לונדון"), Triple(doubleArrayOf(48.86, 2.35), "Paris", "פריז"), Triple(doubleArrayOf(41.90, 12.50), "Rome", "רומא"), Triple(doubleArrayOf(37.98, 23.73), "Athens", "אתונה"),
-        ).map { Triple(d(tlv, it.first), it.second, it.third) }.sortedByDescending { it.first }
-        val world = 40_075_000.0
-        if (m >= world * .5) return times(m / world).let { t("That's $it times around the world", "זה $it פעמים סביב העולם") }
-        abroad.firstOrNull { m >= it.first }?.let { return t("Farther than from Tel Aviv to ${it.second}", "יותר מהמרחק מתל אביב ל${it.third}") }
-        val country = d(metula, eilat)
-        if (m >= country) return times(m / country).let { if (it == "1") t("That's all of Israel, from Metula to Eilat", "זה כל הארץ, ממטולה עד אילת") else t("That's Metula to Eilat, $it times", "זה ממטולה עד אילת, $it פעמים") }
-        val hills = d(tlv, jerusalem)
-        if (m >= hills) return times(m / hills).let { if (it == "1") t("That's Tel Aviv to Jerusalem", "זה מתל אביב עד ירושלים") else t("That's Tel Aviv to Jerusalem, $it times", "זה מתל אביב עד ירושלים, $it פעמים") }
-        return null
-    }
-
     fun milestone(id: String): Pair<String, String> {
         val n = id.substringAfter(':').toInt()
         return when (id.substringBefore(':')) {
